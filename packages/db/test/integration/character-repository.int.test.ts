@@ -11,8 +11,10 @@ import {
   countRows,
   insertSession,
   insertUser,
+  releaseClient,
   resetData,
   startMigratedDatabase,
+  waitForLockWaiter,
 } from './support.js';
 import type { TestDatabase } from './support.js';
 
@@ -112,36 +114,6 @@ async function characterRow(id: string): Promise<CharacterRow> {
     throw new Error('character row missing');
   }
   return row;
-}
-
-// 대여한 연결을 풀에 돌려주기 전에 열린 트랜잭션을 롤백한다. 단언이 COMMIT/ROLLBACK 전에 던져도 잠금과
-// 열린(또는 중단된) 트랜잭션이 풀에 남아 다음 테스트를 오염시키지 않게 한다. 이미 끝난 트랜잭션이면 ROLLBACK은 경고만 낸다.
-async function releaseClient(client: pg.PoolClient): Promise<void> {
-  let broken = false;
-  try {
-    await client.query('ROLLBACK');
-  } catch {
-    // 롤백조차 실패한 연결은 재사용하지 않고 폐기한다
-    broken = true;
-  } finally {
-    client.release(broken);
-  }
-}
-
-// 다른 연결이 characters 행 잠금을 기다리는 상태가 될 때까지 기다린다 (최대 10초)
-async function waitForLockWaiter(): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const result = await pool().query<{ waiting: string }>(
-      `SELECT count(*)::text AS waiting FROM pg_stat_activity
-       WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`,
-    );
-    if (Number(result.rows[0]?.waiting ?? '0') > 0) {
-      return;
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error('no lock waiter appeared');
 }
 
 describe('create (AC1)', () => {
@@ -406,7 +378,7 @@ describe('publishVersion 잠금 (두 문장 FOR NO KEY UPDATE, EvalPlanQual)', (
       await holder.query('UPDATE characters SET current_version_id = $2, updated_at = now() WHERE id = $1', [created.id, inserted.rows[0]?.id]);
 
       const waiting = repository.publishVersion(owner, created.id, 1, content({ description: '대기하던 발행' }));
-      await waitForLockWaiter();
+      await waitForLockWaiter(pool());
       await holder.query('COMMIT');
       const result = await waiting;
 
@@ -431,7 +403,7 @@ describe('publishVersion 잠금 (두 문장 FOR NO KEY UPDATE, EvalPlanQual)', (
       await holder.query('UPDATE characters SET current_version_id = $2, updated_at = now() WHERE id = $1', [created.id, inserted.rows[0]?.id]);
 
       const waiting = repository.publishVersion(owner, created.id, 2, content({ description: '버전 3' }));
-      await waitForLockWaiter();
+      await waitForLockWaiter(pool());
       await holder.query('COMMIT');
       const result = await waiting;
 
@@ -451,7 +423,7 @@ describe('publishVersion 잠금 (두 문장 FOR NO KEY UPDATE, EvalPlanQual)', (
       await holder.query('UPDATE characters SET deleted_at = now(), updated_at = now() WHERE id = $1', [created.id]);
 
       const waiting = repository.publishVersion(owner, created.id, 1, content());
-      await waitForLockWaiter();
+      await waitForLockWaiter(pool());
       await holder.query('COMMIT');
       const result = await waiting;
 
@@ -471,7 +443,7 @@ describe('publishVersion 잠금 (두 문장 FOR NO KEY UPDATE, EvalPlanQual)', (
       await holder.query("UPDATE characters SET name = '바뀐 이름', updated_at = now() WHERE id = $1", [created.id]);
 
       const waiting = repository.publishVersion(owner, created.id, 1, content({ description: '새 설명' }));
-      await waitForLockWaiter();
+      await waitForLockWaiter(pool());
       await holder.query('COMMIT');
       const result = await waiting;
 
@@ -565,7 +537,7 @@ describe('publishVersion 잠금 모드 (자식 행 INSERT 비차단)', () => {
       );
 
       const publishing = repository.publishVersion(owner, created.id, 1, content({ description: '멈춰 있던 발행' }));
-      await waitForLockWaiter();
+      await waitForLockWaiter(pool());
 
       // 발행은 characters 잠금을 쥔 채 대기 중이다 (같은 행 FOR NO KEY UPDATE 보유자 = 발행의 백엔드)
       const startedAt = Date.now();
@@ -589,7 +561,7 @@ describe('publishVersion 잠금 모드 (자식 행 INSERT 비차단)', () => {
       await holder.query('BEGIN');
       await holder.query('SELECT id FROM characters WHERE id = $1 FOR NO KEY UPDATE', [created.id]);
       const waiting = repository.publishVersion(owner, created.id, 1, content({ description: '대기하던 발행' }));
-      await waitForLockWaiter();
+      await waitForLockWaiter(pool());
 
       // 발행(두 번째)은 잠금 대기 중이다. 그 사이 새 대화 세션은 시작할 수 있다.
       await insertSessionWithLockTimeout(owner, created.id, created.currentVersion.id);
@@ -649,7 +621,7 @@ describe('publishVersion 잠금 모드 (자식 행 INSERT 비차단)', () => {
       await holder.query('SELECT id FROM characters WHERE id = $1 FOR NO KEY UPDATE', [created.id]);
 
       const waiting = repository.publishVersion(owner, created.id, 1, content({ description: '직렬화 확인' }));
-      await waitForLockWaiter();
+      await waitForLockWaiter(pool());
       await holder.query('COMMIT');
 
       const result = await waiting;

@@ -4,9 +4,9 @@
 
 ## 개요
 
-상태: 검증 완료 (PR 게시 대기)
+상태: 완료 (병합됨, 이슈 #7 / PR #8)
 
-M1 대화 마일스톤의 7개 PR 중 세 번째(I3)다. 브랜치 `feature/m1-character-crud`, 아직 커밋·병합되지 않았다. 이슈·PR 번호는 아직 배정되지 않았다. 캐릭터 CRUD(`/api/characters`), 불변 버전 발행(`POST /api/characters/:id/versions`), 서버 측 토큰 추정(`POST /api/characters/token-estimate`), 웹 편집기·상세·삭제·홈 그리드를 만든다. 마이그레이션은 없다(롤백은 PR 되돌리기).
+M1 대화 마일스톤의 7개 PR 중 세 번째(I3)다. 브랜치 `feature/m1-character-crud`, 이슈 #7 / PR #8로 병합되었다 (2026-11-29). 캐릭터 CRUD(`/api/characters`), 불변 버전 발행(`POST /api/characters/:id/versions`), 서버 측 토큰 추정(`POST /api/characters/token-estimate`), 웹 편집기·상세·삭제·홈 그리드를 만든다. 마이그레이션은 없다(롤백은 PR 되돌리기).
 
 관련 결정: [ADR-027](../DECISIONS.md)(버전 발행), [ADR-028](../DECISIONS.md)(삭제된 캐릭터의 대화 숨김), [ADR-029](../DECISIONS.md)(토크나이저), [ADR-030](../DECISIONS.md)(본문 크기 제한), [ADR-011](../DECISIONS.md)(손으로 만든 폼 참고), M1 동작 결정 [D7, D8, D9, D11, D14](../REQUIREMENTS.md#m1-동작-결정). API는 [API 명세](../API.md#캐릭터-m1-i3), 스키마는 [데이터 모델](../DATA_MODEL.md#캐릭터-버전-발행-m1-i3).
 
@@ -119,9 +119,9 @@ M1 대화 마일스톤의 7개 PR 중 세 번째(I3)다. 브랜치 `feature/m1-c
 
 ## 커밋
 
-브랜치 `feature/m1-character-crud`, 아직 커밋되지 않음. 이슈·PR 번호는 아직 배정되지 않았다. 해시는 문서에 적지 않는다.
+브랜치 `feature/m1-character-crud`, 이슈 #7 / PR #8로 병합됨 (2026-11-29). 해시는 문서에 적지 않는다.
 
 ## 후속 작업
 
-- 커밋 후 이슈·PR 게시(소유자 요청 시). 로컬에서는 `make tokenizers`(또는 `make setup`)로 토크나이저 파일을 받아야 정확한 추정이 나온다.
-- 후속 항목 전체는 [프로젝트 현황의 I3 후속 작업](../PROJECT_STATUS.md#i3-후속-작업-i3-리뷰qa에서-도출)에 정리했다. 요약: I4는 모든 세션 목록·집계에서 `characters.deleted_at` 조인과 세션 생성 시 캐릭터 `FOR SHARE`(잠금 아래에서 `current_version_id` 읽기)가 필요하다. 토큰 추정은 동기 CPU이므로 스트리밍과 한 프로세스에서 돌 때 워커 스레드를 검토한다(I5/I6).
+- ~~커밋 후 이슈·PR 게시(소유자 요청 시).~~ 완료 (이슈 #7 / PR #8). 로컬에서는 `make tokenizers`(또는 `make setup`)로 토크나이저 파일을 받아야 정확한 추정이 나온다.
+- 후속 항목 전체는 [프로젝트 현황의 I3 후속 작업](../PROJECT_STATUS.md#i3-후속-작업-i3-리뷰qa에서-도출)에 정리했다. 요약: ~~I4는 모든 세션 목록·집계에서 `characters.deleted_at` 조인과 세션 생성 시 캐릭터 `FOR SHARE`(잠금 아래에서 `current_version_id` 읽기)가 필요하다.~~ **I4에서 해소됨** ([기능 기록](2026-11-29-m1-sessions-models.md)). 삭제 대화상자의 "대화 N개"(N>0) 문구도 I4 QA에서 브라우저로 확인되었다. 토큰 추정은 동기 CPU이므로 스트리밍과 한 프로세스에서 돌 때 워커 스레드를 검토한다(I5/I6).

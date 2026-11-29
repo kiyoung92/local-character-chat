@@ -5,6 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 
 import { isNotFoundError, removeCharacterDetail, useCharacterQuery, useDeleteCharacter } from '../../api/characters';
 import { Button, buttonVariants } from '../../components/ui/button';
+import { NewSessionDialog } from '../sessions/NewSessionDialog';
+import { SessionList } from '../sessions/SessionList';
+import { NEW_SESSION_LABEL } from '../sessions/messages';
 import { CharacterLoadError } from './CharacterLoadError';
 import { CharacterNotFound } from './CharacterNotFound';
 import { DeleteCharacterDialog } from './DeleteCharacterDialog';
@@ -13,6 +16,8 @@ import { ALREADY_DELETED_STATUS, DELETE_FAILED_MESSAGE, LOADING_MESSAGE, deleted
 import { useFlashMessage } from './useFlashMessage';
 
 const GREETING_PREVIEW_LENGTH = 200;
+
+const SESSIONS_TITLE_ID = 'character-sessions-title';
 
 const dateTimeFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -54,6 +59,7 @@ function CharacterDetail({ character }: CharacterDetailProps) {
   const flash = useFlashMessage();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | undefined>(undefined);
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const version = character.currentVersion;
 
@@ -102,6 +108,11 @@ function CharacterDetail({ character }: CharacterDetailProps) {
         setDeleteError(DELETE_FAILED_MESSAGE);
       },
     });
+  };
+
+  const openNewSession = () => {
+    flash.dismiss();
+    setNewSessionOpen(true);
   };
 
   const description = version.description;
@@ -160,13 +171,29 @@ function CharacterDetail({ character }: CharacterDetailProps) {
       </dl>
 
       <div className="flex flex-wrap gap-2">
-        <Link to="/characters/$id/edit" params={{ id: character.id }} className={buttonVariants()}>
+        <Button onClick={openNewSession}>{NEW_SESSION_LABEL}</Button>
+        <Link to="/characters/$id/edit" params={{ id: character.id }} className={buttonVariants({ variant: 'outline' })}>
           캐릭터 편집
         </Link>
         <Button variant="destructive" onClick={openDelete}>
           캐릭터 삭제
         </Button>
       </div>
+
+      <section aria-labelledby={SESSIONS_TITLE_ID} className="flex min-w-0 flex-col gap-3">
+        <h3 id={SESSIONS_TITLE_ID} className="m-0 text-xl font-bold">
+          이 캐릭터와의 대화
+        </h3>
+        <SessionList params={{ characterId: character.id }} labelledBy={SESSIONS_TITLE_ID} showCharacter={false} />
+      </section>
+
+      <NewSessionDialog
+        open={newSessionOpen}
+        character={character}
+        onClose={() => {
+          setNewSessionOpen(false);
+        }}
+      />
 
       <DeleteCharacterDialog
         open={deleteOpen}

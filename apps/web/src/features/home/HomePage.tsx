@@ -11,11 +11,16 @@ import {
   RETRY_LABEL,
 } from '../characters/messages';
 import { useFlashMessage } from '../characters/useFlashMessage';
+import { SessionList } from '../sessions/SessionList';
 import { CharacterGrid } from './CharacterGrid';
 
 const CHARACTERS_TITLE_ID = 'home-characters-title';
+const SESSIONS_TITLE_ID = 'home-sessions-title';
+// 홈 "최근 대화"에 보여줄 최근 대화 수 (모든 캐릭터, last_active_at 내림차순)
+export const HOME_RECENT_SESSIONS_LIMIT = 20;
+const RECENT_SESSIONS_PARAMS = { limit: HOME_RECENT_SESSIONS_LIMIT } as const;
 
-// 홈: 캐릭터 목록과 최근 대화 (최근 대화는 대화 기능(I4) 전까지 빈 상태만 보여준다)
+// 홈: 캐릭터 목록과 최근 대화
 export function HomePage() {
   const { data, error, isFetching, refetch } = useCharactersQuery();
   const flash = useFlashMessage();
@@ -89,11 +94,16 @@ export function HomePage() {
           <CharacterGrid items={items} labelledBy={CHARACTERS_TITLE_ID} />
         )}
       </section>
-      <section aria-labelledby="home-sessions-title" className="flex flex-col gap-3">
-        <h2 id="home-sessions-title" className="m-0 text-2xl font-bold">
+      <section aria-labelledby={SESSIONS_TITLE_ID} className="flex min-w-0 flex-col gap-3">
+        <h2 id={SESSIONS_TITLE_ID} className="m-0 text-2xl font-bold">
           최근 대화
         </h2>
-        <EmptyState title="아직 대화가 없습니다." />
+        <SessionList
+          params={RECENT_SESSIONS_PARAMS}
+          labelledBy={SESSIONS_TITLE_ID}
+          showCharacter
+          onRetry={flash.dismiss}
+        />
       </section>
     </div>
   );

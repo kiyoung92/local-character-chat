@@ -147,14 +147,23 @@ export function insertSession(pool: pg.Pool, ownerId: string, characterId: strin
 export function insertMessage(
   pool: pg.Pool,
   sessionId: string,
-  options: { readonly parentId?: string | null; readonly role?: string; readonly status?: string } = {},
+  options: {
+    readonly parentId?: string | null;
+    readonly role?: string;
+    readonly status?: string;
+    readonly content?: string;
+  } = {},
 ): Promise<string> {
   const id = randomUUID();
   return insertReturningId(
     pool,
-    'INSERT INTO messages (id, session_id, parent_id, role, status) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-    [id, sessionId, options.parentId ?? null, options.role ?? 'user', options.status ?? 'complete'],
+    'INSERT INTO messages (id, session_id, parent_id, role, status, content) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+    [id, sessionId, options.parentId ?? null, options.role ?? 'user', options.status ?? 'complete', options.content ?? ''],
   );
+}
+
+export function insertPersona(pool: pg.Pool, ownerId: string, name = 'persona'): Promise<string> {
+  return insertReturningId(pool, 'INSERT INTO personas (owner_id, name) VALUES ($1, $2) RETURNING id', [ownerId, name]);
 }
 
 export async function insertBlob(pool: pg.Pool, sha: string): Promise<string> {
@@ -175,6 +184,42 @@ export async function insertSessionFixture(pool: pg.Pool): Promise<SessionFixtur
   const versionId = await insertVersion(pool, characterId);
   const sessionId = await insertSession(pool, userId, characterId, versionId);
   return { userId, characterId, versionId, sessionId };
+}
+
+// 대여한 연결을 풀에 돌려주기 전에 열린 트랜잭션을 롤백한다. 단언이 COMMIT/ROLLBACK 전에 던져도 잠금과
+// 열린(또는 중단된) 트랜잭션이 풀에 남아 다음 테스트를 오염시키지 않게 한다. 이미 끝난 트랜잭션이면 ROLLBACK은 경고만 낸다.
+export async function releaseClient(client: pg.PoolClient): Promise<void> {
+  let broken = false;
+  try {
+    await client.query('ROLLBACK');
+  } catch {
+    // 롤백조차 실패한 연결은 재사용하지 않고 폐기한다
+    broken = true;
+  } finally {
+    client.release(broken);
+  }
+}
+
+// 다른 연결이 행 잠금을 기다리는 상태가 될 때까지 기다린다 (최대 10초).
+// expectedWaiters 이상의 연결이 실제로 다른 백엔드에 막혀 있을 때 돌아온다 (wait_event_type = 'Lock'이면서
+// pg_blocking_pids가 비어 있지 않은 활성 백엔드). 막힌 문장을 더 좁히려면 queryPattern(ILIKE 패턴)을 준다.
+export async function waitForLockWaiter(pool: pg.Pool, expectedWaiters = 1, queryPattern = '%'): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const result = await pool.query<{ waiting: string }>(
+      `SELECT count(*)::text AS waiting FROM pg_stat_activity
+       WHERE datname = current_database() AND pid <> pg_backend_pid()
+         AND state = 'active' AND wait_event_type = 'Lock'
+         AND cardinality(pg_blocking_pids(pid)) > 0
+         AND query ILIKE $1`,
+      [queryPattern],
+    );
+    if (Number(result.rows[0]?.waiting ?? '0') >= expectedWaiters) {
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('no lock waiter appeared');
 }
 
 export async function countRows(pool: pg.Pool, table: string, where = 'TRUE'): Promise<number> {

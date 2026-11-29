@@ -15,6 +15,8 @@ import { CURRENT_USER } from '../infra/current-user.module.js';
 
 export const PERSONA_REPOSITORY = Symbol('PERSONA_REPOSITORY');
 
+export const PERSONA_NOT_FOUND_MESSAGE = 'Persona not found';
+
 function toPersona(record: PersonaRecord): Persona {
   return {
     id: record.id,
@@ -30,7 +32,7 @@ function toPersona(record: PersonaRecord): Persona {
 function toHttpException(error: PersonaRepositoryError): ApiHttpException {
   switch (error.kind) {
     case 'not_found':
-      return new ApiHttpException(HttpStatus.NOT_FOUND, API_ERROR_CODES.NOT_FOUND, 'Persona not found');
+      return new ApiHttpException(HttpStatus.NOT_FOUND, API_ERROR_CODES.NOT_FOUND, PERSONA_NOT_FOUND_MESSAGE);
     case 'conflict':
       return new ApiHttpException(HttpStatus.CONFLICT, API_ERROR_CODES.CONFLICT, 'Persona was changed concurrently');
     default:

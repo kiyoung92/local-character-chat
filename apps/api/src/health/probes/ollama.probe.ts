@@ -1,14 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { defaultOllamaProfileIds, normalizeModelTag, ollamaProfiles, OllamaHttpClient } from '@lcc/adapters';
-import type { OllamaClientError, ServerEnv } from '@lcc/adapters';
+import { defaultOllamaProfileIds, normalizeModelTag, ollamaProfiles } from '@lcc/adapters';
+import type { OllamaClientError, OllamaHttpClient } from '@lcc/adapters';
 import { assertNever } from '@lcc/shared';
 import type { HealthErrorCode, ModelsConfig, OllamaHealth, OllamaModelStatus } from '@lcc/shared';
 
-import { MODELS_CONFIG, SERVER_ENV } from '../../config/env.module.js';
+import { MODELS_CONFIG } from '../../config/env.module.js';
+import { OLLAMA_HTTP_CLIENT } from '../../infra/ollama.module.js';
 import type { OllamaProbePort } from './component-probe.js';
 import { down, elapsedSince } from './component-probe.js';
-
-export const OLLAMA_HTTP_CLIENT = Symbol('OLLAMA_HTTP_CLIENT');
 
 export function ollamaErrorCode(error: OllamaClientError): HealthErrorCode {
   switch (error.kind) {
@@ -66,9 +65,3 @@ export class OllamaProbe implements OllamaProbePort {
     };
   }
 }
-
-export const ollamaHttpClientProvider = {
-  provide: OLLAMA_HTTP_CLIENT,
-  inject: [SERVER_ENV],
-  useFactory: (env: ServerEnv): OllamaHttpClient => new OllamaHttpClient(env.ollamaBaseUrl),
-};

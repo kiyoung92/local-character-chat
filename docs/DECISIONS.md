@@ -116,9 +116,10 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 영향: M1에서 도입. 주요 화면: 홈, 캐릭터 상세/편집, 채팅, 설정. 도입 시 `web`의 의존 방향 규칙(`@lcc/shared`만 의존)은 유지.
 - 갱신 (2026-11-29, M1 PR1 [기록](features/2026-11-29-m1-web-ui-foundation.md)):
   - **선택지 B 적용**: 소유자가 "M0 상태 페이지는 일반 CSS로 유지" 방침을 바꿔, 상태 페이지와 `ThemeToggle`을 PR1에서 Tailwind 유틸리티로 즉시 전환했다 (BEM CSS 삭제, 표시 문구·역할·aria 속성·네이티브 라디오 입력은 유지).
-  - **shadcn/ui는 Radix 없이 손으로 vendoring**: `Button`(`asChild` 없음), `Card`, `EmptyState`, `PlaceholderPage`를 `apps/web/src/components`에 직접 옮겨 엄격 TS 규칙(`as` 금지, 억제 주석 금지)에 맞게 수정했다. `@radix-ui/*`, shadcn CLI, `lucide-react`, `tw-animate-css`는 도입하지 않았다. Radix가 필요한 컴포넌트(대화상자 등)가 생기면 그때 다시 결정한다.
+  - **shadcn/ui는 Radix 없이 손으로 vendoring**: `Button`(`asChild` 없음), `Card`, `EmptyState`, `PlaceholderPage`(**I4에서 삭제됨**, 마지막 사용처였던 `/sessions/$id`가 실제 화면으로 바뀜)를 `apps/web/src/components`에 직접 옮겨 엄격 TS 규칙(`as` 금지, 억제 주석 금지)에 맞게 수정했다. `@radix-ui/*`, shadcn CLI, `lucide-react`, `tw-animate-css`는 도입하지 않았다. Radix가 필요한 컴포넌트(대화상자 등)가 생기면 그때 다시 결정한다.
   - **TanStack Router는 코드 기반 라우팅**: 파일 기반 라우팅의 생성 파일 `routeTree.gen.ts`는 `eslint-disable`/`ts-nocheck`를 포함해 타입 안정성 정책(완화 금지)과 충돌하고, 라우터 Vite 플러그인은 자체 완결형 `vite.config` 테스트(`web-vite-config.test.ts`의 scratch `resolveConfig`, `infra-config.test.ts`의 정규식 검사)를 깨뜨린다. 따라서 `createRootRouteWithContext` + `addChildren`로 라우트 트리를 직접 구성한다.
   - 신규 의존성(모두 정확한 버전 고정): `@tanstack/react-router` 1.170.46, `class-variance-authority` 0.7.1, `clsx` 2.1.1, `tailwind-merge` 3.7.1, `tailwindcss` 4.3.5, `@tailwindcss/vite` 4.3.5.
+- 갱신 (2026-11-29, M1 I4 [기록](features/2026-11-29-m1-sessions-models.md)): 대화상자·선택 컨트롤도 Radix 없이 구현했다. `NewSessionDialog`는 기존 `<dialog>` 방식을, 모델·페르소나 선택은 네이티브 `<select>`를 감싼 `components/ui/select.tsx`(새 의존성 없음)를 쓴다. 폼 라이브러리는 이번에도 도입하지 않았다.
 - 갱신 (2026-11-29, M1 I3 [기록](features/2026-11-29-m1-character-crud.md)): 폼은 I2(페르소나)에 이어 I3(캐릭터 편집기)도 **손으로 만든 폼**(zod 공유 스키마 + `lib/field-errors.ts`)으로 구현했다. `react-hook-form`은 도입하지 않았다 (새 의존성 없음). 목록 필드(대체 인사, 예시 대화)의 항목 추가·삭제와 포커스 관리, 서버 오류의 전체 경로 매핑이 필요했지만 직접 구현으로 충분했다. 도입 여부는 폼이 더 복잡해지는 PR에서 다시 결정한다.
 
 ## ADR-012: 테마는 시스템 기본 + 토글, `.dark` 클래스
@@ -282,7 +283,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 결정: `0003_personas_soft_delete`(drizzle-kit 생성, 전방 전용)로 `personas.deleted_at`, 부분 인덱스 `personas_owner_created_idx`, CHECK `personas_deleted_not_default_check`(삭제됨 → 기본 아님)를 추가한다. **옵션 B**: 기존 부분 유니크 인덱스 `personas_owner_default_uq`는 유지하고 CHECK를 함께 둔다 (인덱스를 활성 행으로 한정해 다시 만들지 않는다). 삭제는 한 트랜잭션에서 `deleted_at` 설정 + `is_default=false` + 이 페르소나를 쓰던 `chat_sessions.persona_id`(삭제된 대화 포함)를 앱이 `NULL`로 만든다. 삭제된 페르소나에 대한 `PATCH`/`DELETE`는 404, 목록에서는 제외되며 복원은 없다. **I4 요구사항**: 세션 생성 트랜잭션에서 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL` 조건)로 잠그고 연결해야 한다. `FOR KEY SHARE`는 soft delete의 `UPDATE`(키 컬럼을 바꾸지 않음)와 충돌하지 않아 충분하지 않다.
 - 검토한 대안: 하드 삭제(원래 계획, D11과 불일치), 옵션 A(소유자 승인 시 옵션 B와 비교해 B 선택. 인덱스 `personas_owner_default_uq`를 바꾸는 방식).
 - 선택 이유: 옵션 B는 기존 인덱스를 유지하고 컬럼·인덱스·CHECK만 추가해 마이그레이션이 단순하며, CHECK가 "삭제된 기본 페르소나"를 DB 수준에서 막는다. 세션 연결 해제는 같은 트랜잭션에서 앱이 수행해 동작이 명시적이다.
-- 영향: `0001` 재생성 정책이 끝난다 ([ADR-019](#adr-019-사전-릴리스-동안-0001_init은-재생성한다) 대체됨). 로컬 롤백은 수동이며 되돌리면 soft delete된 페르소나가 비기본으로 되살아난다 ([데이터 모델](DATA_MODEL.md)). 물리 삭제는 M7 Purger가 담당한다. I4는 위 `FOR SHARE` 요구와 경쟁 테스트를 구현해야 한다. [기능 기록](features/2026-11-29-m1-mutation-guard-personas.md).
+- 영향: `0001` 재생성 정책이 끝난다 ([ADR-019](#adr-019-사전-릴리스-동안-0001_init은-재생성한다) 대체됨). 로컬 롤백은 수동이며 되돌리면 soft delete된 페르소나가 비기본으로 되살아난다 ([데이터 모델](DATA_MODEL.md)). 물리 삭제는 M7 Purger가 담당한다. ~~I4는 위 `FOR SHARE` 요구와 경쟁 테스트를 구현해야 한다.~~ **구현됨 (I4, 2026-11-29)**: 세션 생성이 페르소나를 단일 테이블 `FOR SHARE`로 잠그고 생성 대 삭제 경쟁 테스트(결정적 잠금 순서, 20쌍 동시 실행)가 있다 ([ADR-031](#adr-031-세션-생성-잠금캐릭터--페르소나-for-share와-오류-우선순위)). [기능 기록](features/2026-11-29-m1-mutation-guard-personas.md).
 
 ## ADR-027: 캐릭터 버전 발행 (기준 버전 확인, 잠금, 원자적 생성, 이름은 버전 밖)
 
@@ -310,7 +311,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 결정: 캐릭터 삭제는 `characters.deleted_at`(과 `updated_at`)만 쓴다. `chat_sessions.deleted_at`은 바꾸지 않는다. 세션을 읽는 모든 곳은 `characters.deleted_at IS NULL` 조인으로 숨긴다 (페르소나의 `sessionCount`는 이미 이 조인을 쓴다). **I4 요구사항**: 세션 목록·개수 조회마다 이 조인을 포함하고, 세션 생성 트랜잭션에서 캐릭터를 단일 테이블 `SELECT ... FROM characters WHERE id AND owner AND deleted_at IS NULL FOR SHARE`(조인 없음)로 잠근 뒤 **잠금 아래에서 `current_version_id`를 읽어** 세션에 고정한다. 잠금 없이 읽으면 삭제 또는 발행과 경쟁할 수 있다.
 - 검토한 대안: 삭제 시 `chat_sessions.deleted_at`을 같이 갱신(쓰기 증가, 의미 혼합), 세션 FK `ON DELETE`(soft delete는 행을 지우지 않아 동작하지 않음).
 - 선택 이유: 쓰기가 한 행뿐이고 "사용자가 삭제한 대화"와 "숨겨진 대화"를 구분할 수 있으며, 복원이 생기면(현재 없음) 조인 조건만 풀면 된다.
-- 영향: 세션을 읽는 모든 쿼리가 조인 규칙을 지켜야 한다 (I4 이후). `FOR SHARE`는 `FOR NO KEY UPDATE`(발행)·soft delete의 `UPDATE`와 충돌하므로 생성과 삭제·발행이 직렬화된다 ([ADR-026](#adr-026-페르소나-삭제는-soft-delete-마이그레이션-0003-옵션-b)의 페르소나 규칙과 같은 방식). 물리 삭제는 M7 Purger. [데이터 모델](DATA_MODEL.md#캐릭터-버전-발행-m1-i3).
+- 영향: 세션을 읽는 모든 쿼리가 조인 규칙을 지켜야 한다 (I4 이후). **I4에서 구현됨 (2026-11-29)**: 세션 목록·조회·메시지·수정·삭제와 `sessionCount`가 모두 `characters.deleted_at IS NULL` 조건을 적용하고, 생성은 캐릭터 `FOR SHARE` 잠금 아래에서 현재 버전을 읽어 고정한다 ([ADR-031](#adr-031-세션-생성-잠금캐릭터--페르소나-for-share와-오류-우선순위)). 따라서 저장소로 만든 세션은 진행 중인 발행 커밋을 기다린다. `FOR SHARE`는 `FOR NO KEY UPDATE`(발행)·soft delete의 `UPDATE`와 충돌하므로 생성과 삭제·발행이 직렬화된다 ([ADR-026](#adr-026-페르소나-삭제는-soft-delete-마이그레이션-0003-옵션-b)의 페르소나 규칙과 같은 방식). 물리 삭제는 M7 Purger. [데이터 모델](DATA_MODEL.md#캐릭터-버전-발행-m1-i3).
 
 ## ADR-029: 토큰 계산은 `@huggingface/tokenizers`, 설치 시점에 고정 다운로드, 런타임은 로컬 전용
 
@@ -336,3 +337,45 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 검토한 대안: 환경 변수(설정 표면 증가, 한도는 스키마와 맞물려 함께 바뀜), 캐릭터 라우트에만 적용(전역 한도 훅 구조가 단순하지 않고 토큰 추정도 같은 크기를 받음), 1 MiB 유지(정상 최악 입력 거부).
 - 선택 이유: 최악의 정상 입력 3.39 MB를 수용하면서 상한이 명확하다. 스키마 한도를 바꾸면 이 상수의 계산도 다시 해야 한다.
 - 영향: 모든 JSON 엔드포인트가 최대 4 MiB 본문을 받는다. 필드 한도를 늘리면 이 상수를 다시 검토한다. 통합 테스트가 최악 본문 수용과 4 MiB 초과 413을 확인한다. [API 명세](API.md#공통-규칙).
+
+## ADR-031: 세션 생성 잠금(캐릭터 → 페르소나 `FOR SHARE`)과 오류 우선순위
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 세션 생성은 캐릭터의 현재 버전에 고정되고 페르소나를 참조한다. 삭제(soft delete)·발행과 경쟁하면 삭제된 캐릭터·페르소나에 세션이 붙거나 옛 버전에 고정될 수 있다 ([ADR-026](#adr-026-페르소나-삭제는-soft-delete-마이그레이션-0003-옵션-b), [ADR-028](#adr-028-삭제된-캐릭터의-대화는-조회-시-조인으로-숨긴다)이 I4 요구사항으로 남긴 것). 또 여러 실패가 동시에 해당될 때 어떤 응답을 줄지 정해야 클라이언트가 일관되게 처리한다.
+- 결정:
+  1. `READ COMMITTED` 한 트랜잭션에서 (1) 캐릭터를 단일 테이블 `SELECT id, current_version_id FROM characters WHERE id AND owner_id AND deleted_at IS NULL FOR SHARE`로 잠근다 (조인 없음). (2) **별도 문장**으로 현재 버전(`version_no`, 첫 인사, 대체 인사)을 읽는다. (3) `version_no`가 요청의 `characterVersionNo`와 다르면 409. (4) 고정할 버전에 `greetingIndex`가 없으면 400. (5) 페르소나가 있으면 단일 테이블 `FOR SHARE`로 잠근다 (`FOR KEY SHARE`는 soft delete `UPDATE`와 충돌하지 않아 쓰지 않는다). **잠금 순서는 항상 캐릭터 → 페르소나**이며 반대 순서로 잠그는 경로는 없다.
+  2. 오류 우선순위: 스키마 400 → 모델 레지스트리 400(서비스, DB 접근 전) → 404 `Character not found` → 409 `Character version is out of date` → 400 `greetingIndex` → 404 `Persona not found`.
+  3. 모든 세션 읽기·변경 경로(목록, 조회, 메시지, 수정·삭제 대상 조회, 개수)는 `chat_sessions.deleted_at IS NULL`과 `characters.deleted_at IS NULL`(조인 또는 `EXISTS`)을 적용한다. 수정은 UPDATE 후 재조회에서 대화가 사라졌으면 500이 아니라 404.
+  4. 목록 정렬은 `last_active_at DESC NULLS LAST, id ASC`로 인덱스 `chat_sessions_owner_last_active_idx`의 순서와 맞춘다.
+- 검토한 대안: 버전을 조인한 채 `FOR SHARE`(발행을 기다린 뒤 재평가로 행이 사라져 409가 404가 됨, [ADR-027](#adr-027-캐릭터-버전-발행-기준-버전-확인-잠금-원자적-생성-이름은-버전-밖)과 같은 문제), 페르소나 `FOR KEY SHARE`(삭제 중인 페르소나에 세션 연결 가능), 잠금 없이 읽고 FK 오류로 처리(경쟁에서 500 또는 옛 버전 고정), 목록을 drizzle `desc()`로만 정렬(`NULLS FIRST`라 인덱스 순서를 쓰지 못함, DB 리뷰 MEDIUM).
+- 선택 이유: 단일 테이블 `FOR SHARE`는 발행·삭제와는 직렬화하면서 다른 생성끼리는 막지 않는다. 버전을 별도 문장으로 읽으면 잠금 대기 중 커밋된 새 버전이 보여 409가 정확하다. 고정 잠금 순서는 데드락(40P01)을 없앤다. 20쌍 동시 경쟁 테스트에서 500과 삭제된 페르소나·캐릭터에 붙은 세션이 없고, 결정적 잠금 순서 테스트와 SQL 텍스트 테스트가 잠금 절을 확인한다.
+- 영향: 저장소로 만든 세션은 진행 중인 발행 커밋을 기다린다 (생성과 발행이 직렬화됨). 후속 저장소 쿼리가 세션을 읽을 때 같은 가시성 조건을 따라야 한다. 선택적 DB 제약(`greeting_index >= 0`, `active_leaf_id` 복합 FK)은 후속이다 ([프로젝트 현황](PROJECT_STATUS.md#i4-후속-작업-i4-리뷰qa에서-도출)). [데이터 모델](DATA_MODEL.md#세션-생성조회-m1-i4), [API 명세](API.md#대화세션-m1-i4), [기능 기록](features/2026-11-29-m1-sessions-models.md).
+
+## ADR-032: 첫 인사는 원문 그대로 첫 메시지로 저장하고 매크로는 표시 시점에 치환한다
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 세션을 만들면 선택한 첫 인사가 대화의 첫 메시지가 되어야 한다. 인사에는 `{{char}}`/`{{user}}`가 들어 있고, 캐릭터 이름은 버전 밖이라 바뀔 수 있으며([ADR-027](#adr-027-캐릭터-버전-발행-기준-버전-확인-잠금-원자적-생성-이름은-버전-밖)) 페르소나도 수정될 수 있다 ([D6](REQUIREMENTS.md#m1-동작-결정)). 소유자 결정 Q1 = A.
+- 결정:
+  1. 첫 인사를 **원문 그대로** `messages`의 첫 행(`role` assistant, `status` complete, `parent_id` NULL, `model_profile_id` NULL, UUIDv7)으로 저장하고 같은 트랜잭션에서 `chat_sessions.active_leaf_id`를 그 메시지로 설정한다. 공백뿐인 첫 인사는 빈 인사로 보고 메시지를 만들지 않으며 `active_leaf_id`는 NULL이다.
+  2. `{{char}}`/`{{user}}`는 **표시 시점**에 현재 캐릭터 이름과 페르소나 이름으로 치환한다. 페르소나가 없으면 `{{user}}`는 고정된 캐릭터 버전의 `lang`이 `ko`일 때 "사용자", 그 외 "User".
+  3. 치환 함수는 순수 함수 `substituteMacros(text, { char, user })`이며 `macroUserName(personaName | null, lang)`과 함께 **`@lcc/shared`**(`packages/shared/src/macros.ts`)에 둔다. 규칙: 토큰은 대소문자를 구분하지 않고(`{{CHAR}}`, `{{User}}`), **한 번만** 치환하며(치환된 값은 다시 검사하지 않아 이름이 `{{char}}`인 페르소나도 그대로 남는다), `{{ char }}`처럼 공백이 있는 것과 다른 매크로(`{{original}}` 등)는 그대로 둔다. 결과는 평문(HTML 이스케이프·파싱 없음)이고 UI는 텍스트 노드로만 렌더링한다.
+  4. API는 원문(제목, 메시지, 미리보기)만 돌려주고 치환은 클라이언트가 한다.
+- 검토한 대안: 생성 시점에 치환해 저장(캐릭터·페르소나 이름 변경이 반영되지 않고 원문을 잃음), 서버가 응답에서 치환(API가 표시 문제를 알게 됨, 목록 미리보기마다 조인 증가), 함수를 `@lcc/core`에 배치(`@lcc/web`은 `@lcc/shared`만 의존할 수 있어 웹이 쓸 수 없음).
+- 선택 이유: 원문을 보존하면 이름·페르소나 수정(D6, D7)이 이후 표시와 프롬프트에 일관되게 반영된다. `@lcc/shared`에 두면 웹(표시)과 이후 프롬프트 조립(I5)이 같은 함수를 쓴다.
+- 영향: I5의 컨텍스트 빌더는 같은 함수와 규칙으로 프롬프트의 첫 인사·캐릭터 정의를 치환해야 한다 (`{{original}}`은 아직 미구현). 목록 미리보기는 서버가 원문 200자로 자른 뒤 웹이 치환하고 120자로 다시 줄인다. [LLM·모델](design/LLM_AND_MODELS.md), [데이터 모델](DATA_MODEL.md#세션-생성조회-m1-i4), [기능 기록](features/2026-11-29-m1-sessions-models.md).
+
+## ADR-033: `/api/models`는 레지스트리 검증 + `HEALTH_TIMEOUT_MS`로 제한된 설치 여부, Ollama 클라이언트는 `OllamaModule`로 공유
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 새 대화와 대화 헤더에서 모델을 고르려면 레지스트리(`config/models.yaml`)의 모델과 설치 여부가 필요하다. Ollama가 꺼져 있어도 세션 생성·수정은 가능해야 한다. 소유자 결정 Q4 = A, [D10](REQUIREMENTS.md#m1-동작-결정).
+- 결정:
+  1. 세션 생성·수정의 `modelProfileId` 검증은 **레지스트리만** 본다: 존재하고 chat 프로필이며 `chat` 용도여야 한다 (`selectableChatProfile`). 설치 여부는 서버가 검증하지 않고 Ollama에 요청하지 않는다. UI는 알려진 미설치 모델을 비활성화한다.
+  2. `GET /api/models`는 Ollama `/api/tags` **한 번**만 호출하며 `HEALTH_TIMEOUT_MS`(기본 2000ms, 새 환경 변수 없음)의 `AbortSignal`과 250ms 여유의 바깥 `withTimeout`으로 제한한다. 실패·시간 초과여도 200, `ollama.status: 'down'`, 모든 `installed: null`. 로그에는 오류 종류만 남긴다.
+  3. 새 대화의 기본 모델은 `defaultChatProfileId`(= `defaults.chat`)다. `isDefault`는 `/api/health`와 같은 뜻(chat/summarize/embed 기본 중 하나)이라 UI의 "(기본)" 표시에 쓰지 않는다.
+  4. Ollama HTTP 클라이언트는 정적 `OllamaModule`(`apps/api/src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`)이 제공하고 `HealthModule`과 `ModelsModule`이 같은 인스턴스를 쓴다 (`HealthModule`의 `ollamaHttpClientProvider`는 제거됨).
+- 검토한 대안: 서버가 설치 여부까지 검증(Ollama 장애 시 세션을 만들 수 없음), 새 환경 변수로 별도 타임아웃(설정 표면 증가), `/api/health`의 `components.ollama.models` 재사용(health는 프로브 집계 응답이며 `purposes`가 없고 장애 시 모델 목록 자체가 없음).
+- 선택 이유: 생성이 Ollama 가용성에 의존하지 않고, 설치 확인은 같은 종류의 상태 점검이라 같은 제한 시간을 쓰는 것이 일관된다. 클라이언트 공유는 `OLLAMA_HTTP_CLIENT` 하나만 교체하면 두 모듈의 테스트가 같은 가짜를 쓰게 한다.
+- 영향: `HEALTH_TIMEOUT_MS`가 `/api/models`도 제한한다 ([프로젝트 컨텍스트](PROJECT_CONTEXT.md)). `/api/models`는 요청 합치기·속도 제한이 없다 (`/api/health`와 같은 노출 수준, 후속 LOW). 설치되지 않은 모델이 선택된 대화의 생성 동작은 I6에서 정한다. [API 명세](API.md#get-apimodels), [기능 기록](features/2026-11-29-m1-sessions-models.md).

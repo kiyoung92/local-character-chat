@@ -15,10 +15,16 @@ export function fetchPersonas(signal?: AbortSignal): Promise<PersonaListResponse
   return fetchJson(PERSONAS_PATH, PersonaListResponseSchema, signal === undefined ? {} : { signal });
 }
 
-export function usePersonasQuery() {
+export interface PersonasQueryOptions {
+  // 생략하면 QueryClient 기본 재시도를 따른다
+  readonly retry?: boolean;
+}
+
+export function usePersonasQuery(options: PersonasQueryOptions = {}) {
   return useQuery({
     queryKey: personasQueryKey,
     queryFn: ({ signal }) => fetchPersonas(signal),
+    ...(options.retry === undefined ? {} : { retry: options.retry }),
   });
 }
 

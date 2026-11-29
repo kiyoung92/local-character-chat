@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import { PersonaIdSchema, UserIdSchema } from '@lcc/shared';
-import type { PersonaId, UserId } from '@lcc/shared';
+import { ModelProfileIdSchema, PersonaIdSchema, UserIdSchema } from '@lcc/shared';
+import type { CharacterContent, CharacterId, PersonaId, UserId } from '@lcc/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { createPersonaRepository } from '../../src/index.js';
+import { createCharacterRepository, createPersonaRepository, createSessionRepository } from '../../src/index.js';
 import type { PersonaRecord, PersonaRepository } from '../../src/index.js';
 import {
   countRows,
@@ -223,6 +223,53 @@ describe('sessionCount', () => {
     const updated = await repository.update(owner, persona.id, { name: 'b' });
 
     expect(updated.ok && updated.value.sessionCount).toBe(1);
+  });
+});
+
+describe('sessionCount: 대화 저장소로 만든 대화 (M1 I4, AC13)', () => {
+  it('대화 생성/삭제와 캐릭터 삭제가 대화 수에 반영되고, 페르소나를 삭제하면 대화는 페르소나 없이 남는다', async () => {
+    const owner = await newOwner();
+    const persona = await mustCreate(owner, 'a');
+    const characters = createCharacterRepository(database.client.db);
+    const sessions = createSessionRepository(database.client.db);
+    const content: CharacterContent = {
+      description: '',
+      personality: '',
+      scenario: '',
+      greeting: '예시 첫 인사',
+      alternateGreetings: [],
+      exampleDialogs: [],
+      systemPrompt: '',
+      postHistoryInstructions: '',
+      lang: 'ko',
+    };
+    const first = await characters.create(owner, { name: '첫째', content });
+    const second = await characters.create(owner, { name: '둘째', content });
+    const data = (characterId: CharacterId) => ({
+      characterId,
+      characterVersionNo: 1,
+      personaId: persona.id,
+      modelProfileId: ModelProfileIdSchema.parse('qwen3-8b'),
+      greetingIndex: 0,
+    });
+    const countOf = async (): Promise<number | undefined> => (await repository.list(owner)).find((item) => item.id === persona.id)?.sessionCount;
+
+    const a = await sessions.create(owner, data(first.id));
+    await sessions.create(owner, data(first.id));
+    await sessions.create(owner, data(second.id));
+    expect(await countOf()).toBe(3);
+
+    if (a.ok) {
+      await sessions.remove(owner, a.value.id);
+    }
+    expect(await countOf()).toBe(2);
+
+    await characters.remove(owner, second.id);
+    expect(await countOf()).toBe(1);
+
+    await repository.remove(owner, persona.id);
+    const remaining = await sessions.list(owner, { limit: 10 });
+    expect(remaining.map((item) => item.persona)).toEqual([null]);
   });
 });
 
