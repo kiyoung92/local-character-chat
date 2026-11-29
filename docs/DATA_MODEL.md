@@ -1,0 +1,161 @@
+# 데이터 모델
+
+최종 수정: 2026-11-29
+
+> M0에서 `packages/db`에 Drizzle 스키마 26개 테이블과 마이그레이션 3개(`0000`~`0002`, M0 보강 포함)로 구현되었다 (drizzle-orm 0.45.4 / drizzle-kit 0.31.11, PostgreSQL 16 + pgvector 0.8.7 + pg_trgm). 아래 `엔티티`의 SQL 요약은 설계 §11이며, 실제 제약·인덱스·삭제 정책은 `### M0 구현 확정 사항`이 우선한다. 스키마 원본은 `packages/db/src/schema/*.ts`.
+
+## ER 다이어그램
+
+```mermaid
+erDiagram
+  users ||--o{ personas : owns
+  users ||--o{ characters : owns
+  users ||--o{ chat_sessions : owns
+  characters ||--o{ character_versions : has
+  characters ||--o{ lorebook_entries : has
+  characters ||--o{ character_assets : has
+  characters ||--|| character_search : indexed
+  characters ||--o{ image_generations : requests
+  characters ||--o{ character_imports : imported
+  characters }o--o{ tags : tagged
+  chat_sessions ||--o{ messages : contains
+  messages ||--o{ messages : parent
+  chat_sessions ||--o{ session_summaries : has
+  chat_sessions ||--o{ memory_facts : has
+  chat_sessions ||--o{ pinned_notes : has
+  chat_sessions ||--o{ memory_chunks : has
+  chat_sessions ||--o{ llm_calls : traced
+  chat_sessions }o--|| character_versions : pinned
+  chat_sessions }o--o| personas : uses
+  blobs ||--o{ blob_variants : variants
+  blobs ||--o{ character_assets : referenced
+  image_generations ||--o{ image_generation_outputs : outputs
+  image_generation_outputs }o--|| blobs : image
+```
+
+## 엔티티
+
+```sql
+users(id uuid pk, display_name, created_at)                -- 'local' 1행 시드
+personas(id, owner_id, name, description, is_default, created_at, updated_at)
+characters(id, owner_id, name, visibility, current_version_id, created_at, updated_at, deleted_at)
+character_versions(id, character_id, version_no, description, personality, scenario, greeting,
+  alternate_greetings jsonb, example_dialogs jsonb, system_prompt, post_history_instructions,
+  creator_notes jsonb, lang, prompt_hash, source_card jsonb, created_at)  -- 불변, UNIQUE(character_id, version_no)
+character_tags / tags
+character_search(character_id pk, search_text, embedding vector(1024))  -- gin trgm, hnsw
+lorebook_entries(id, character_id, keys text[], secondary_keys text[], content, priority,
+  insertion_order, position, constant, enabled, use_semantic, embedding vector(1024), embed_model)
+chat_sessions(id, owner_id, character_id, character_version_id, persona_id, model_profile_id,
+  rerank_mode text default 'inherit', active_leaf_id, summary_watermark_id, title,
+  greeting_index, last_active_at, created_at, deleted_at)
+messages(id uuid pk UUIDv7, session_id, parent_id, role, content,
+  status streaming|complete|cancelled|failed|blocked, model_profile_id, prompt_tokens,
+  completion_tokens, finish_reason, feedback smallint, created_at, edited_at)
+  INDEX(session_id, id), INDEX(parent_id)
+session_summaries(id, session_id, level, start_msg_id, end_msg_id, content, token_count, branch_leaf_id, created_at)
+  UNIQUE(session_id, level, start_msg_id, end_msg_id)
+memory_facts(id, session_id, subject, predicate, object, importance smallint, source_msg_ids uuid[],
+  superseded_by, branch_leaf_id, created_at)
+pinned_notes(id, session_id, content, sort_order)
+memory_chunks(id text pk hash, session_id, start_msg_id, end_msg_id, text, embedding vector(1024),
+  embed_model, branch_leaf_id, invalidated_at)  -- hnsw, gin trgm, partial index(session_id) where invalidated_at is null
+outbox(id bigserial pk, topic, key, envelope jsonb, created_at, published_at)  -- partial index where published_at is null
+processed_events(consumer, event_id, processed_at, PK(consumer, event_id))
+dead_letters(id, topic, key, envelope jsonb, error, attempts, created_at, replayed_at)
+app_settings(key pk, value jsonb, updated_at)
+gpu_lease(id smallint pk default 1, mode shared|exclusive, holder, expires_at)
+llm_calls(id, session_id, message_id, profile_id, purpose chat|summarize|extract|embed|rerank|image_prompt,
+  prompt_snapshot jsonb, prompt_tokens, cached_tokens_est, completion_tokens, ttft_ms, total_ms,
+  rerank_applied, rerank_provider, rerank_ms, fallback_reason, error, created_at)
+blobs(id text pk sha256, mime, byte_size, width, height, created_at)
+blob_variants(blob_id, variant original|512|256, variant_blob_id, PK(blob_id, variant))
+character_assets(id, character_id, kind avatar|background|expression, name, blob_id, is_primary,
+  source upload|generated|card_import, created_at)  -- partial unique: 대표 아바타 1개
+image_generations(id, character_id, model_profile_id, prompt, negative_prompt, seeds int[], steps,
+  width, height, status, error, created_at)
+image_generation_outputs(generation_id, blob_id, seed, chosen)
+character_imports(id, character_id, original_blob_id, spec, created_at)
+```
+
+### 설계 규칙
+
+- 모든 소유 테이블에 `owner_id` 유지 (멀티유저 대비). `users`에는 `local` 1행 시드.
+- `character_versions`는 불변. 세션은 `character_version_id`에 고정된다. 응답 언어는 버전의 `lang`.
+- `messages.id`는 UUIDv7. 분기는 `parent_id` 트리.
+- **분기 경로**: `active_leaf_id`에서 재귀 CTE로 `parent_id` 추적. 결과는 api 메모리 캐시, 메시지 이벤트로 무효화.
+- **메시지 수정/재생성** = 형제 노드 생성 + `active_leaf_id` 이동.
+- **삭제 전파**: soft delete + 이벤트 → Purger가 물리 삭제.
+- **청크 ID** = hash(session_id, start_msg, end_msg, embed_model_version). 분기 대응 `branch_leaf_id`, 무효화는 `invalidated_at`.
+- **사실 충돌**: 기존 사실의 `superseded_by` 설정 (이력 보존, 주입 제외).
+- **임베딩 모델 교체**: `embed_model` 컬럼 + 재색인 blue/green.
+- **outbox**: 발행 완료 행은 7일 후 정리. `published_at is null` 부분 인덱스.
+- **멱등 consumer**: `processed_events(consumer, event_id)`를 결과 저장과 같은 트랜잭션에 기록.
+- `character_assets`: 대표 아바타(`is_primary`)는 캐릭터당 1개를 부분 유니크 인덱스로 보장.
+- `rerank_mode`: `inherit`/`on`/`off` (기본 `inherit`).
+- 벡터 차원은 `bge-m3` dense 1024.
+- DB jsonb 컬럼은 읽을 때 zod 검증한다.
+
+### M0 구현 확정 사항
+
+**일반 규칙**
+- 컬럼 이름은 명시적 snake_case. 타임스탬프는 `timestamptz`(`mode: 'date'`, `not null default now()`). UUID PK 기본값은 `gen_random_uuid()`, ID 컬럼에는 `@lcc/shared` 브랜드 타입을 `$type<>()`으로 부여.
+- **enum은 `pgEnum`이 아닌 `text` + CHECK** ([ADR-015](DECISIONS.md)). CHECK 값은 `@lcc/shared`의 `as const` 배열에서 생성하며 값은 `/^[a-z0-9_]+$/`로 검증 후 SQL에 반영. 값 추가는 제약을 `NOT VALID` + `VALIDATE`로 교체하는 방식.
+- `messages.id`는 DB 기본값이 없고 **앱이 UUIDv7을 제공**(`$defaultFn(v7)`).
+- 메시지 범위 참조 컬럼(`start_msg_id`, `end_msg_id`, `branch_leaf_id`, `source_msg_ids`)과 `llm_calls.message_id`는 **FK가 아니다**. 파생 행이며 세션 cascade 또는 Purger가 정리한다 (트레이스는 비동기로 쓰여 순서 보장이 없기 때문).
+- `model_profile_id`는 FK 없이 `config/models.yaml`의 id를 가리키는 text.
+- 순환 FK(`characters`↔`character_versions`, `chat_sessions`↔`messages`)는 `AnyPgColumn` 타입으로 선언, 마이그레이션에서는 `ALTER TABLE`로 후행 추가.
+- `character_versions` 불변성은 **DB 트리거**(`0002_character_versions_guard`)로 강제한다 ([ADR-018](DECISIONS.md)): `BEFORE UPDATE OR DELETE`, UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부, 캐릭터/사용자 cascade에 의한 삭제는 허용. 함수는 `SET search_path = pg_catalog, public`, 이름은 `public.` 한정, SECURITY INVOKER.
+- jsonb 컬럼은 `$type<>()`만 지정. 읽기 시 zod 검증은 M1부터 리포지토리에서 수행.
+
+**FK 삭제 정책**
+
+| 정책 | 대상 |
+|---|---|
+| `cascade` | 소유 관계 대부분: `personas`/`tags`/`characters`/`chat_sessions` → `users`, `character_versions`/`lorebook_entries`/`character_assets`/`image_generations`/`character_imports`/`character_search`/`character_tags` → `characters`, `chat_sessions.character_id`, `chat_sessions.character_version_id`, `messages.session_id`, `messages.parent_id`, 세션 하위(`session_summaries`/`memory_facts`/`pinned_notes`/`memory_chunks`/`llm_calls`), `blob_variants.blob_id`, `image_generation_outputs.generation_id` |
+| `set null` | `characters.current_version_id`, `chat_sessions.persona_id`, `chat_sessions.active_leaf_id`, `chat_sessions.summary_watermark_id`, `memory_facts.superseded_by` |
+| `restrict` | blob 참조: `blob_variants.variant_blob_id`, `character_assets.blob_id`, `image_generation_outputs.blob_id`, `character_imports.original_blob_id` |
+
+- 주의: `character_version` 단독 삭제는 `chat_sessions.character_version_id` cascade로 고정된 대화를 지우게 되므로 `0002` 트리거가 막는다 (캐릭터 삭제 cascade 경유만 허용).
+- `messages.parent_id`는 복합 FK `messages_session_parent_fk (session_id, parent_id) → messages(session_id, id) ON DELETE CASCADE`로, 부모는 같은 세션의 메시지만 가능하다 (`messages_session_id_id_uq` UNIQUE(`session_id`,`id`)가 참조 대상). M1 서브트리 삭제는 단일 재귀 `DELETE`로 하고 `active_leaf_id`를 먼저 옮긴다 (깊은 cascade 재귀 위험).
+
+**주요 인덱스/제약 (구현됨, 통합 테스트로 `pg_indexes` 검증)**
+- HNSW(`vector_cosine_ops`): `character_search.embedding`, `memory_chunks.embedding`
+- GIN(`gin_trgm_ops`): `character_search.search_text`, `memory_chunks.text`
+- FK 지원 인덱스 (M0 보강): `chat_sessions_character_version_id_idx`, `chat_sessions_persona_id_idx`, `chat_sessions_active_leaf_id_idx`, `chat_sessions_summary_watermark_id_idx`, `character_assets_character_kind_idx`, `character_imports_original_blob_id_idx`, `memory_chunks_session_id_idx`(부분 인덱스 `invalidated_at is null` 유지), `memory_facts_session_id_idx`(전체 인덱스, 기존 부분 인덱스를 대체), `memory_facts_superseded_by_idx`, `characters_current_version_id_idx`
+- 부분 인덱스: `outbox(id) where published_at is null`, `memory_chunks(session_id) where invalidated_at is null`, `personas(owner_id) where is_default`, `character_assets(character_id) where kind='avatar' and is_primary` (유니크), `image_generation_outputs(generation_id) where chosen` (유니크)
+- 유니크: `messages_session_id_id_uq (session_id, id)`, `character_versions(character_id, version_no)`, `session_summaries(session_id, level, start_msg_id, end_msg_id)`, `tags(owner_id, name)`
+- 일반 인덱스: `messages(session_id, id)`, `messages(parent_id)` 등
+- CHECK: `blob_variants_distinct_check`(`blob_id <> variant_blob_id`), 벡터 차원은 타입으로 `vector(1024)`, `gpu_lease.id = 1`(싱글톤), `memory_chunks.id`/`blobs.id`는 64 hex 형식, `messages.feedback in (-1,1)`, `memory_facts.importance 1..10` 등
+
+**설계 대비 차이/추가**
+- `outbox.created_at`은 설계 §11에 맞춰 **유지**한다 (구현 계획 D8은 "없음"이라 했으나 설계 문서를 따름).
+- 설계에 문자 그대로 없던 추가 컬럼: `lorebook_entries.updated_at`, `pinned_notes.updated_at`, `memory_chunks.created_at`, `character_search.embed_model`. enum 값 집합은 설계가 침묵한 곳(visibility, lorebook position, image generation status)을 구현 시 정함.
+- 설계 §12 `Idempotency-Key` 저장용 테이블은 §11에 없으며 M1의 전방 마이그레이션으로 추가한다.
+
+**Pool 서버 측 타임아웃 (M0 보강, `packages/db/src/client.ts`)**: 앱 풀 기본 `statement_timeout` 30초, `idle_in_transaction_session_timeout` 60초. 0이면 pg가 시작 파라미터를 보내지 않으므로 `options`로 명시적 `-c ...=0`을 보낸다 (migrate CLI는 0/0). 음수·비정수는 `RangeError`. 클라이언트별 `'error'` 리스너가 있어 서버 측 연결 종료(25P03 등)로 프로세스가 죽지 않는다. 알려진 한계: `DATABASE_URL` 쿼리 파라미터가 풀 설정을 덮어쓸 수 있다 ([프로젝트 현황](PROJECT_STATUS.md)).
+
+**M0 보강에서 해소된 DB 권고**: FK 인덱스, 같은 세션 부모만 허용하는 복합 FK, `blob_variants` 자기 참조 CHECK, pool 서버측 타임아웃, 스키마 drift 검사(`make db-drift`), `character_versions` 가드 트리거. 남은 후속(M2 outbox/`processed_events` 보존, M4 HNSW 필터 검색)은 [프로젝트 현황](PROJECT_STATUS.md).
+
+### 로컬 DB 리셋 (M0 보강 이후 1회 필요)
+
+`0001_init`이 초기 M0 구현 이후 재작성되었으므로 그 이전 `0001`을 적용한 로컬 볼륨은 한 번 초기화한다: `docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`. 사용자 데이터가 없는 사전 릴리스 단계라 가능한 방식이다 ([ADR-019](DECISIONS.md)).
+
+### 마이그레이션 운영 지침
+
+- **M0 롤백**: Drizzle에는 down 마이그레이션이 없다. 사용자 데이터가 없는 동안에는 `docker compose down -v`(볼륨 파괴)로 초기화하거나 전방 수정(forward-fix) 마이그레이션을 쓴다. `make down`은 `-v`를 쓰지 않는다. 마이그레이터는 대기 중인 마이그레이션을 한 트랜잭션에서 실행하므로 실패 시 전부 롤백된다.
+- **앱은 부팅 시 자동 마이그레이션하지 않는다**. `make migrate`(`runMigrations`)만 적용한다.
+- **drift 검사**: `make db-drift`가 임시 복사본에서 `drizzle-kit check`와 `generate </dev/null`을 실행해 스키마(dist)와 커밋된 마이그레이션이 어긋나면 실패한다.
+- **생성 절차**: `drizzle-kit generate`는 빌드된 JS(`dist/schema/index.js`)를 읽는다 (`drizzle.config.ts`의 `schema`). 따라서 `pnpm build` 후 실행. 확장은 `--custom`으로 먼저. 생성된 SQL을 직접 고치지 말고 스키마를 고쳐 재생성(스냅샷 일치).
+- **라이브 데이터 마이그레이션**은 expand → migrate → contract 순서로 한다.
+- 대용량 테이블 인덱스(예: HNSW)는 `CREATE INDEX CONCURRENTLY`가 필요하며 drizzle의 트랜잭션 밖에서 실행하는 커스텀 방식으로 한다 (`maintenance_work_mem` 조정).
+- 제약 추가(CHECK/FK)는 `NOT VALID`로 추가 후 `VALIDATE CONSTRAINT`, DDL에는 `lock_timeout`을 설정한다.
+- M4 HNSW 필터 검색 지침과 M2/M3 outbox·`processed_events` 메모는 DB 리뷰어 가이드를 따른다 ([프로젝트 현황](PROJECT_STATUS.md)).
+
+## 마이그레이션 이력
+
+| 날짜 | 파일 | 변경 내용 | 롤백 가능 |
+|---|---|---|---|
+| 2026-11-29 | `packages/db/migrations/0000_extensions.sql` | `CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_trgm;` (custom 마이그레이션) | 불가 (Drizzle는 down 없음. 전방 수정 또는 로컬 볼륨 초기화) |
+| 2026-11-29 | `packages/db/migrations/0001_init.sql` | 26개 테이블, FK(`ALTER TABLE`로 후행), CHECK 기반 enum, HNSW/GIN/부분/유니크 인덱스 일체. **M0 보강에서 재생성됨** (FK 지원 인덱스, `messages_session_id_id_uq` + 복합 FK `messages_session_parent_fk`, `blob_variants_distinct_check`). 초기 M0 시점 버전과 다르므로 기존 볼륨은 리셋 필요 | 불가 (동일) |
+| 2026-11-29 | `packages/db/migrations/0002_character_versions_guard.sql` | 커스텀: `character_versions` BEFORE UPDATE OR DELETE 가드 트리거(`public.character_versions_guard()`). UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부, 캐릭터 삭제 cascade는 허용 | 가능 (`DROP TRIGGER`/`DROP FUNCTION`을 전방 마이그레이션으로 실행. Drizzle down은 없음) |

@@ -1,0 +1,20 @@
+// @lcc/core: 도메인 포트(인터페이스) 모음. 런타임 의존성은 @lcc/shared뿐이며 브라우저/Node 공용이다.
+export type * from './ports/blob-storage.js';
+export type * from './ports/character-search.js';
+export type * from './ports/current-user.js';
+export type * from './ports/embedding-provider.js';
+export type * from './ports/errors.js';
+export type * from './ports/event-bus.js';
+export type * from './ports/event-consumer.js';
+export type * from './ports/generation-buffer.js';
+export type * from './ports/image-generator.js';
+export type * from './ports/llm-provider.js';
+export type * from './ports/message-repository.js';
+export type * from './ports/outbox-relay.js';
+export type * from './ports/reranker.js';
+export type * from './ports/safety-classifier.js';
+export type * from './ports/safety-filter.js';
+export type * from './ports/settings-store.js';
+export type * from './ports/tokenizer.js';
+export type * from './ports/tracer.js';
+export type * from './ports/vector-store.js';

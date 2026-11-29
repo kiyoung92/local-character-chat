@@ -1,0 +1,48 @@
+# 의존성
+node_modules/
+
+# 빌드 산출물
+dist/
+*.tsbuildinfo
+coverage/
+.vite/
+
+# 로컬 환경 변수 (예시 파일만 커밋). .env.local, .env.production 등 모든 변형을 무시한다.
+.env
+.env.*
+!.env.example
+.envrc
+
+# 개인 키/인증서 (실수로 저장소에 두더라도 커밋되지 않게 한다).
+# 비밀 유출 방지가 우선이므로 위치와 상관없이 무시한다. 공개 테스트 키 등이 꼭 필요하면 `!경로`로 명시적으로 예외 처리한다.
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Claude Code 개인 설정 (공유 설정 .claude/settings.json은 커밋 가능)
+.claude/settings.local.json
+
+# 에디터/IDE 설정 (개인 환경이므로 공유하지 않는다)
+.idea/
+.vscode/
+*.swp
+
+# 로컬 데이터 (blob, 임시 파일, 백업). 저장소 루트의 data/만 무시한다.
+/data/
+
+# Python 가상환경과 캐시 (tools/image-gen)
+.venv/
+__pycache__/
+*.pyc
+
+# 모델 캐시 (HF_HOME 등을 저장소 안으로 지정한 경우 대비).
+# 소스 폴더(예: src/huggingface/)를 가리지 않도록 실제 캐시 레이아웃만 지정한다.
+/.cache/
+/tools/image-gen/.cache/
+**/huggingface/hub/
+models--*/
+
+# 기타
+.DS_Store
+*.log

@@ -1,0 +1,213 @@
+# 의사결정 기록
+
+최종 수정: 2026-11-29
+
+ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. ADR-011~012는 같은 날 사용자가 확정한 설계 §22/§23, ADR-013~015는 M0 구현 중, ADR-016~019는 M0 보강에서 내린 결정이다.
+
+## ADR-001: 백엔드는 Python 대신 NestJS
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 캐릭터 채팅 백엔드 언어/프레임워크를 선택해야 했다. 사용자가 TypeScript 타입 안정성을 필수 요구로 명시했다.
+- 결정: NestJS (Fastify 어댑터). api 프로세스와 worker 프로세스(standalone application context)를 분리한다. 프론트는 React + Vite + TanStack Query, pnpm workspace 모노레포.
+- 검토한 대안: Python 백엔드.
+- 선택 이유: 프론트·백엔드·이벤트·카드 스키마를 `packages/shared`의 zod로 단일 원천화하고 전 구간 엄격 TypeScript를 적용하기 위함 ([타입 안정성 정책](design/TYPE_SAFETY.md)). Python은 이미지 생성 CLI와 선택적 리랭커 사이드카에만 사용한다.
+- 영향: DTO는 class-validator 대신 zod + `ZodValidationPipe`. api/worker는 `module: NodeNext` + 데코레이터 설정.
+
+## ADR-002: ORM은 Prisma 대신 Drizzle
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: pgvector, pg_trgm, 재귀 CTE, `FOR UPDATE SKIP LOCKED` 등 raw SQL 사용이 많다.
+- 결정: Drizzle + drizzle-kit 마이그레이션.
+- 검토한 대안: Prisma.
+- 선택 이유: pgvector·raw SQL 지원과 타입 추론 때문 (Prisma 사용 안 함).
+- 영향: `packages/db`에 Drizzle 스키마·마이그레이션. 타입은 Drizzle 추론 활용.
+
+## ADR-003: 로컬 벡터 저장소는 Qdrant 대신 pgvector
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 16GB 통합 메모리 환경에서 추가 서비스 부담을 줄여야 한다. 하이브리드 검색(벡터+trigram)을 SQL 1회로 수행하고 활성 분기 경로로 필터링해야 한다.
+- 결정: PostgreSQL 16 + pgvector + pg_trgm에 메타데이터·메시지·벡터·outbox·트레이스를 모두 저장한다. `VectorStore`/`CharacterSearch` 포트로 추상화한다.
+- 검토한 대안: Qdrant (로컬 도입).
+- 선택 이유: 별도 서비스 없이 단일 SQL로 하이브리드 검색과 필터를 처리, 트랜잭션 일관성, 메모리 절약.
+- 영향: 프로덕션에서는 Qdrant(벡터), ScyllaDB(messages), OpenSearch(검색)로 교체하는 대응표를 유지 ([아키텍처](ARCHITECTURE.md)).
+
+## ADR-004: Kafka + transactional outbox (pg-boss 제외)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 요약, 임베딩, 사실 추출, 트레이스, 이미지 생성 등 모든 비동기 작업을 재처리 가능하게 해야 하며, 이벤트 기반 설계를 프로덕션 수준으로 검증하려 한다.
+- 결정: Kafka (KRaft 단일 브로커, 힙 512MB) + transactional outbox. worker의 OutboxRelay가 `FOR UPDATE SKIP LOCKED`로 발행, 멱등 consumer(`processed_events`), retry 토픽, DLQ. 클라이언트 `@confluentinc/kafka-javascript`. pg-boss는 사용하지 않는다.
+- 검토한 대안: pg-boss (Postgres 기반 큐). Redpanda는 메모리 부족 시 코드 변경 없이 대체 가능한 대안으로 남긴다.
+- 선택 이유: 프로덕션 구조(Kafka, Debezium CDC로의 이행)와 동일한 이벤트 모델을 로컬에서 검증하기 위함.
+- 영향: M3에서 구현. 토큰 스트리밍·기억 검색·설정 알림·foreground lease는 Kafka를 거치지 않는다. 상세 [이벤트 아키텍처](design/EVENT_ARCHITECTURE.md).
+
+## ADR-005: 리랭커는 선택 기능, 기본 끄기
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 16GB 메모리와 Mac에서 Node ONNX의 GPU 가속 부재 때문에 리랭커는 지연과 메모리 부담이 크다.
+- 결정: 런타임 토글. `NoopReranker`(기본) / `OnnxReranker` / `HttpReranker`(Python 사이드카, MPS). 세션 `rerank_mode` → 전역 `app_settings.reranker` → `.env RERANKER=noop` 순으로 적용. 타임아웃·연속 실패 시 서킷으로 폴백.
+- 검토한 대안: 리랭커 상시 사용 / 미구현.
+- 선택 이유: 품질 이득을 eval로 on/off 비교하되, 장애나 지연이 채팅을 막지 않게 한다 (채팅 최우선 원칙).
+- 영향: Mac은 http, Ubuntu+NVIDIA는 onnx(CUDA) 권장. 상세 [기억 시스템](design/MEMORY_SYSTEM.md).
+
+## ADR-006: zod 단일 진실 원천과 엄격 TypeScript
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 사용자 필수 요구 (완화 금지).
+- 결정: `packages/shared`의 zod 스키마를 API DTO·SSE·Kafka 이벤트·Character Card의 단일 원천으로 하고, 런타임 경계마다 zod 검증. strict 계열 tsconfig + typescript-eslint strictTypeChecked.
+- 검토한 대안: 규칙 완화 (사용자 요구로 배제).
+- 선택 이유: 타입 안정성 강제.
+- 영향: [타입 안정성 정책](design/TYPE_SAFETY.md).
+
+## ADR-007: 이미지 생성은 mflux CLI 서브프로세스
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: Ollama는 v0.32.6(2026-08)에서 이미지 생성을 제거했다. 설치된 0.40.18에서 `x/flux2-klein`은 "image generation models are not currently supported" 에러를 낸다. 이미지 생성은 Ollama를 쓸 수 없다.
+- 결정: mflux 0.24.0 (Python, MLX) + FLUX.2 Klein 4B 4bit를 **CLI 서브프로세스**로 호출한다 (Python 서버 없음). worker의 `MfluxCliImageGenerator`가 `tools/image-gen/.venv/bin/mflux-generate-flux2 --model flux2-klein-4b --quantize 4`를 인자 배열로 spawn (셸 미사용). 타임아웃 5분, AbortSignal → SIGTERM 후 5초 뒤 SIGKILL. 생성 중에는 exclusive lease로 Ollama 모델을 언로드한다.
+- 실측 (2026-11-29, 참고/검증 환경: M1 Pro): 768×768 4단계 생성 33~37초, 캐시 있을 때 로딩 약 6초, 생성 중 MLX 최대 3.41GB, 프로세스 최대 메모리 약 8GB (bf16 로드 후 런타임 양자화), HF 캐시 약 17GB. 애니메풍 아바타 품질 양호, seed가 달라도 특징 유지.
+- 검토한 대안: `ComfyUiImageGenerator`(SDXL 애니메 모델), `HttpImageGenerator`(프로덕션), `OllamaImageGenerator`(Ollama 기능 복원 시) — 모두 `ImageGenerator` 포트의 대안 어댑터로 남긴다. 상시 Python 서버는 채택하지 않음.
+- 선택 이유: 상시 서버가 없어 종료 후 메모리가 자동 반환되고(16GB 환경에 중요), 직접 구현 코드가 최소다.
+- 영향: 생성 중 약 8GB 독점이므로 채팅과 배타 실행(GPU 스케줄러). 후속: `mflux-save`로 4bit 모델 사전 저장 시 로딩 메모리·디스크 절감 실측. 상세 [이미지 생성](design/IMAGE_GENERATION.md).
+
+## ADR-008: 로컬 파일시스템 내용 주소 Blob 저장
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 아바타·카드 PNG 등 이미지 저장 방식이 필요하다. 로컬 전용이며 프로덕션은 S3/MinIO + CDN으로 이행 가능해야 한다.
+- 결정: `data/blobs/sha256/ab/cd/<sha256>.<ext>` 형태의 로컬 파일시스템 sha256 내용 주소 저장 + DB 메타데이터 (`blobs`, `blob_variants`). `BlobStorage` 포트, `LocalFsBlobStorage` 구현. 경로는 서버가 조합하고 입력은 64 hex만 허용.
+- 검토한 대안: MinIO/S3 로컬 컨테이너 (프로덕션 대응으로만 남김).
+- 선택 이유: 추가 컨테이너 없이 중복 제거·불변 캐시(`immutable`, `ETag=sha256`)가 가능하고 메모리를 절약한다.
+- 영향: GC(미참조 24시간), 백업은 pg_dump와 `data/blobs`를 동시에. 상세 [이미지 저장](design/IMAGE_GENERATION.md).
+
+## ADR-009: 기본 호스트 포트와 compose 프로젝트 이름
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 흔히 쓰이는 기본 포트(Postgres 5432, Kafka 9092, kafka-ui 8080)는 개발 머신의 다른 서비스와 충돌하기 쉽다. Ollama는 호스트에서 `11434`로 실행한다.
+- 결정: Postgres `15432`, Kafka `19092`(호스트 리스너), kafka-ui `18080`, api `3000`, web `5173`, Ollama `11434`. docker compose 프로젝트 이름 `lcc`.
+- 검토한 대안: 기본 포트 사용 (충돌 가능성으로 배제).
+- 선택 이유: 흔한 기본값을 피해 다른 로컬 서비스와 공존하기 쉽다.
+- 영향: 문서의 접속 정보는 위 기본 포트를 따른다. 이후 호스트 포트를 env로 바꿀 수 있게 되었다 ([ADR-020](#adr-020-공개-저장소-전환-호스트-포트-환경-변수화-루프백-바인딩-고정-웹-설정의-루트-env-단일-로딩)).
+
+## ADR-010: 채팅 우선 GPU 스케줄링
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 단일 GPU(참고/검증 환경: M1 Pro 16GB)에서 채팅 생성, 임베딩, 요약, 이미지 생성이 경쟁한다.
+- 결정: 우선순위 P0 채팅 > P1 긴급 요약 > P2 임베딩 > P3 일반 요약/사실추출/재색인. lease는 Postgres 행 + NOTIFY, 모드 `shared`/`exclusive`. P2/P3는 유휴 5초 이상일 때만 실행.
+- 검토한 대안: 우선순위 없는 동시 실행.
+- 선택 이유: 채팅 최우선 원칙, 부가기능 장애가 채팅을 막지 않도록.
+- 영향: worker가 lease 시 consumer `pause()`/`resume()`. 상세 [아키텍처](ARCHITECTURE.md).
+
+## ADR-011: 프론트엔드 UI 스택 (M1부터)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: M0 상태 페이지는 UI 라이브러리 없이 일반 CSS였다. M1부터 채팅·캐릭터 편집 등 복잡한 화면이 필요하다. 사용자가 설계 §22에서 확정했다.
+- 결정: React 19 + Vite + TanStack Query 유지, 스타일 Tailwind CSS v4, UI 컴포넌트 shadcn/ui(Radix 기반, 소스를 프로젝트에 복사하므로 엄격 TS 규칙을 동일 적용), 라우팅 TanStack Router(경로 파라미터 타입 검사), 폼 react-hook-form + zod(공유 스키마), 긴 메시지 목록 TanStack Virtual, 메시지 렌더링 react-markdown + sanitize(카드 유래 HTML 안전 처리).
+- 검토한 대안: 사용자 확정 사항이라 대안 비교 기록 없음.
+- 선택 이유: 타입 안전한 라우팅·폼과 공유 zod 스키마 재사용, 컴포넌트 소스 소유로 엄격 TS 규칙 적용 가능.
+- 영향: M1에서 도입. M0 상태 페이지는 일반 CSS로 유지하다 전환. 주요 화면: 홈, 캐릭터 상세/편집, 채팅, 설정. 도입 시 `web`의 의존 방향 규칙(`@lcc/shared`만 의존)은 유지.
+
+## ADR-012: 테마는 시스템 기본 + 토글, `.dark` 클래스
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 사용자가 설계 §23에서 확정. M0부터 적용.
+- 결정: 기본값은 시스템 설정(`prefers-color-scheme`). 선택지 3개(시스템/라이트/다크), 선택값은 localStorage `lcc.theme`에 저장하고 zod로 읽기 검증(잘못된 값은 `system`). `system`일 때 OS 테마 변경을 `matchMedia` 이벤트로 즉시 반영. `<html>`에 `.dark` 클래스 + `color-scheme` 속성으로 적용. M0는 CSS 변수로 색을 정의하고 M1의 Tailwind v4는 `@custom-variant dark (&:where(.dark, .dark *))`로 같은 클래스를 쓴다. FOUC 방지를 위해 `index.html` `<head>`의 작은 인라인 스크립트가 React 렌더 전에 클래스를 적용한다. 토글은 헤더에 위치하며 키보드 조작·aria 라벨·현재 선택 텍스트 표시를 지원한다.
+- 검토한 대안: 사용자 확정 사항이라 대안 비교 기록 없음.
+- 선택 이유: 시스템 설정을 존중하면서 사용자가 명시적으로 덮어쓸 수 있게 한다.
+- 영향: `apps/web/src/theme`(`theme.ts`, `useTheme.ts`, `ThemeToggle.tsx`), 인라인 스크립트와 테스트(`theme*.test.*`). 브라우저 QA 1회차에서 토글 포커스 링 미표시가 지적되어 수정됨 ([M0 기록](features/2026-11-29-m0-foundation.md)).
+
+## ADR-013: 테스트용 Kafka 이미지는 compose와 다르다
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 구현 계획은 testcontainers에서 `apache/kafka`가 지원되면 그것을, 아니면 `confluentinc/cp-kafka`를 쓰도록 했다. testcontainers 12.2.2의 `KafkaContainer`는 `confluentinc/cp-kafka`의 `/etc/confluent/docker/run` 시작 스크립트에 의존한다.
+- 결정: 통합 테스트는 `confluentinc/cp-kafka:8.4.1`(KRaft, 힙 `-Xmx256m`), compose는 `apache/kafka:4.4.0`을 쓴다. 이미지 태그는 `packages/testing/src/containers.ts`의 상수에서만 관리한다. Postgres 이미지는 compose와 같은 태그를 쓴다.
+- 검토한 대안: 테스트에서도 `apache/kafka` 사용 (testcontainers 12가 지원하지 않아 배제).
+- 선택 이유: 지원되는 조합으로 실제 브로커를 대상으로 한 통합 테스트를 유지한다. cp-kafka 8.x는 KRaft 전용(Apache Kafka 4.x 기반)이라 동작 차이가 작다.
+- 영향: 테스트와 로컬 브로커 이미지가 다르다는 점을 알고 있어야 한다 (브로커 설정 차이 가능성). 테스트 전략 문서와 현황 문서에 기록.
+
+## ADR-014: api는 SIGTERM/SIGINT 명시 핸들러로 종료 (enableShutdownHooks 제거)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 구현 계획 D10은 `enableShutdownHooks()`를 쓰도록 했다. 수정 사이클 1에서 SIGTERM/SIGINT 시 종료 코드 0을 보장하는 방식으로 바꾸기로 했다 (구체적 증상 기록은 M0 기록 참고).
+- 결정: api는 SIGTERM/SIGINT에 대한 명시적 핸들러에서 앱을 닫고 종료 코드 0으로 끝낸다. `enableShutdownHooks`는 제거한다. worker는 라이프사이클 서비스가 같은 정리(하트비트 해제 → Kafka producer/admin 해제 → `pool.end()`)를 수행한다.
+- 검토한 대안: `enableShutdownHooks()` 유지.
+- 선택 이유: 종료 코드와 정리 순서를 직접 제어해 AC12(정상 종료 코드 0)를 만족.
+- 영향: 이 변경은 수정 사이클 1에서 함께 반영됨. 같은 사이클에서 Kafka 중단 시 첫 체크를 `TIMEOUT`으로 분류하고, worker의 Kafka 도달 불가 시 종료 시간을 약 10.8초로 줄였다(`authenticationTimeout: 0`).
+
+## ADR-015: enum은 pgEnum 대신 text + CHECK
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 메시지 상태, 역할 등 enum 값은 이후 마일스톤에서 확장될 수 있다.
+- 결정: 모든 enum 컬럼을 `text` + CHECK 제약으로 구현한다. 허용 값은 `@lcc/shared`의 `as const` 배열이 단일 원천이며 DB CHECK, DTO, UI가 같은 배열을 쓴다.
+- 검토한 대안: PostgreSQL `pgEnum`.
+- 선택 이유: 값 확장 시 제약을 `NOT VALID` + `VALIDATE`로 교체해 락 영향을 줄일 수 있다 (`pgEnum`은 값 삭제·재정렬이 어렵다).
+- 영향: 약간의 추가 SQL. [데이터 모델](DATA_MODEL.md)의 `M0 구현 확정 사항`.
+
+## ADR-016: Host 허용 목록과 Vite 프록시 `changeOrigin: false`
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: api는 루프백에만 바인딩하지만, DNS rebinding으로 공격자 도메인이 `127.0.0.1`로 재해석되면 브라우저가 `/api/health` 등을 읽을 수 있다 (M0 보안 리뷰 LOW).
+- 결정: Fastify `onRequest` 훅으로 Host를 검사해 허용 목록 밖이면 421 `MISDIRECTED_REQUEST`로 거부한다. 허용: `{127.0.0.1, localhost} × {API_PORT, WEB_DEV_PORT}`, 루프백 `API_HOST` × `API_PORT`, 포트 80이면 포트 없는 형태. Vite 프록시는 `changeOrigin: false`로 브라우저의 원래 Host를 api에 전달하고, `server.allowedHosts`는 `true`로 두지 않는다 (정적 테스트가 보호). 로그의 Host는 정제한다.
+- 검토한 대안: Origin/CORS 기반 검사만 사용, `changeOrigin: true`(api가 항상 `127.0.0.1:3000`을 보게 되어 검사가 무의미해짐), 허용 목록 없이 바인딩에만 의존.
+- 선택 이유: 인증이 없는 로컬 앱에서 가장 단순하고 확실한 DNS rebinding 방어이며, 프록시 경유 요청도 같은 규칙으로 검증된다.
+- 영향: `WEB_DEV_PORT` env 추가(기본 5173). 당시에는 vite 하드코딩 포트와 일치해야 했으나 대체됨 (2026-11-29, [ADR-020](#adr-020-공개-저장소-전환-호스트-포트-환경-변수화-루프백-바인딩-고정-웹-설정의-루트-env-단일-로딩)). API 에러 코드 `MISDIRECTED_REQUEST` 추가 ([API 명세](API.md)). SSE/WebSocket은 Fastify 라우팅을 거쳐야 한다. CSRF 방어는 M1에서 별도로 추가한다. [아키텍처](ARCHITECTURE.md), [M0 보강](features/2026-11-29-m0-hardening.md).
+
+## ADR-017: kafka-ui는 opt-in (compose 프로필 `tools`)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: kafka-ui는 인증이 없고 기본 기동 대상이면 항상 노출된다 (M0 보안 리뷰 LOW).
+- 결정: kafka-ui를 compose 프로필 `tools`로 분리하고 `restart: "no"`로 둔다. `make up`/`make dev`는 띄우지 않고 `make kafka-ui`로만 기동한다. `make down`은 `--profile tools`로 함께 중지한다.
+- 검토한 대안: 인증 설정 추가, kafka-ui 제거.
+- 선택 이유: 필요할 때만 노출하면 상시 공격 표면과 메모리(512m)가 줄고 설정 복잡도는 늘지 않는다.
+- 영향: 기존 `make up`에서 kafka-ui가 사라졌다 ([로컬 실행 가이드](design/RUNBOOK.md)). 통합 테스트(`infra-config.int.test.ts`)가 프로필을 검증한다.
+
+## ADR-018: `character_versions` 불변성은 DB 트리거로 강제
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: `character_version` 단독 삭제는 `chat_sessions.character_version_id` cascade로 그 버전에 고정된 대화를 지운다. 앱 수준 불변성만으로는 우회될 수 있다 (DB 리뷰 MEDIUM).
+- 결정: `0002_character_versions_guard`로 `BEFORE UPDATE OR DELETE` 트리거를 둔다. UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부하고, 소유 캐릭터가 이미 없는 cascade 삭제(캐릭터/사용자 삭제)는 허용한다. 함수는 `SET search_path = pg_catalog, public`, `public.` 한정, SECURITY INVOKER.
+- 검토한 대안: 앱 수준 검사만, FK를 `restrict`로 변경(캐릭터 삭제 cascade가 막힘), 소프트 삭제.
+- 선택 이유: 캐릭터 삭제 전파를 유지하면서 의도치 않은 버전 삭제·수정을 DB가 막는다.
+- 영향: 버전 수정은 항상 새 `character_versions` 행으로 한다. [데이터 모델](DATA_MODEL.md).
+
+## ADR-019: 사전 릴리스 동안 `0001_init`은 재생성한다
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: M0 보강에서 FK 인덱스, 복합 FK, CHECK를 반영해야 하는데 사용자 데이터가 없는 사전 릴리스 단계다. 전방 수정 마이그레이션을 쌓으면 초기 스키마가 불필요하게 분산된다.
+- 결정: 사용자 데이터가 생기기 전까지는 `0001_init`을 스키마에서 재생성해 정리한다 (생성된 SQL을 직접 고치지 않고 스키마를 고쳐 재생성). 단 이미 적용한 로컬 볼륨은 한 번 리셋해야 한다. 이후(실제 데이터 도입 후)는 전방 수정 마이그레이션만 쓴다. 트리거처럼 스키마로 표현되지 않는 것은 `--custom` 마이그레이션(`0002`)으로 추가한다.
+- 검토한 대안: `0002`에 인덱스·제약을 전방 수정으로 추가.
+- 선택 이유: 초기 스키마를 한 파일에서 읽을 수 있고 로컬 볼륨 초기화 비용이 거의 없다.
+- 영향: 초기 M0 구현 시점에 `0001`을 적용한 DB는 `docker compose down -v` 또는 `docker volume rm lcc_pgdata` 후 재구성한다 ([로컬 실행 가이드](design/RUNBOOK.md)). 이 정책은 첫 실제 데이터가 생기는 시점에 종료된다.
+
+## ADR-020: 공개 저장소 전환: 호스트 포트 환경 변수화, 루프백 바인딩 고정, 웹 설정의 루트 .env 단일 로딩
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 저장소를 누구나 쓸 수 있는 공개 저장소로 전환한다. 호스트 포트가 compose와 vite에 고정되어 있어 사용자의 환경에서 충돌할 때 바꾸기 어렵고, vite의 포트(5173)와 `WEB_DEV_PORT`를 수동으로 맞춰야 했다. 또한 `.gitignore`가 비밀·개인 파일을 충분히 막지 못했고, 커밋 이력에 개인 정보(작성자 이메일, 로컬 절대 경로)가 있었다.
+- 결정:
+  1. docker-compose.yml의 호스트 포트를 env로 바꾼다: `127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432`, `127.0.0.1:${KAFKA_HOST_PORT:-19092}:19092`(광고 리스너도 같은 변수), `127.0.0.1:${KAFKA_UI_HOST_PORT:-18080}:8080`. 바인드 주소 `127.0.0.1`은 env로 바꿀 수 없게 고정한다 (보안). `DATABASE_URL` 포트는 `POSTGRES_HOST_PORT`와, `KAFKA_BROKERS` 포트는 `KAFKA_HOST_PORT`와 일치시켜야 한다.
+  2. kafka-ui는 `KAFKA_CLUSTERS_0_READONLY: "true"`(읽기 전용)로 두고, 인증이 없으므로 사용 후 `make down`으로 중지한다 ([ADR-017](#adr-017-kafka-ui는-opt-in-compose-프로필-tools)과 함께 적용).
+  3. `apps/web/vite.config.ts`는 저장소 루트 `.env`와 `process.env`(우선)만 읽는다. 의미는 api/worker와 같다 (빈 값은 미설정). `.env.local`, `.env.[mode]`는 읽지 않는다. `root`는 `apps/web`으로 고정하고 Vite의 `loadEnv`/`envDir`은 의도적으로 쓰지 않는다 (루트 `.env`에 `NODE_ENV=development`가 있으면 `vite build`가 개발 빌드가 되기 때문 — 코드 리뷰 HIGH 지적). 포트는 `WEB_DEV_PORT`(5173), `WEB_PREVIEW_PORT`(4173), 프록시 대상은 `API_PORT`/`API_HOST`(와일드카드·비루프백은 `127.0.0.1`, `::1`은 `[::1]`). 헬퍼는 `apps/web/vite.env.ts`.
+  4. `vite preview`에서는 `/api`를 지원하지 않는다 (api 허용 목록에 preview 포트가 없어 421). `changeOrigin`이나 `allowedHosts`로 우회하지 않는다 ([ADR-016](#adr-016-host-허용-목록과-vite-프록시-changeorigin-false) 유지).
+  5. `.gitignore`를 강화한다: `.env`, `.env.*`(`.env.example` 예외), `.envrc`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `.claude/settings.local.json`, `.idea/`, `.vscode/`, 루트 고정 모델 캐시 패턴.
+  6. 문서에서 개인·머신 고유 정보를 제거하고, 공개 전 전체 이력을 **하나의 초기 커밋**으로 합쳐 게시한다 (작성자는 중립 신원, 해시는 문서에 적지 않음). 단계 구분은 `docs/features`에만 남긴다.
+  7. 예시 값 규칙: 저장소의 모든 샘플·플레이스홀더 값은 명백한 예시여야 하며 개인 이름을 쓰지 않는다. `.env.example`은 `POSTGRES_USER=example_user`, `POSTGRES_PASSWORD=example_password`, `DATABASE_URL=postgres://example_user:example_password@127.0.0.1:15432/lcc`를 쓰고(앱 DB 이름 `lcc`, `KAFKA_CLIENT_ID=lcc`는 유지), 자격 증명 성격의 키 값에는 `example`이 포함되어야 한다 (`infra-config.test.ts`가 강제). 테스트는 `example-*` 비밀 값, testcontainers용 `example_user`/`example_test_password`, 예약 도메인 `.example`/`.invalid`, 문서용 IP 대역 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24만 쓴다.
+- 검토한 대안: Vite `loadEnv`/`envDir` 사용 (`NODE_ENV` 오염으로 배제), preview 프록시에 `changeOrigin: true`/`allowedHosts` 완화 (DNS rebinding 방어 약화로 배제), 바인드 주소 env화 (실수로 외부 노출될 수 있어 배제), 고정 포트 유지.
+- 선택 이유: 포트 충돌을 사용자가 `.env` 한 곳에서 해결할 수 있고, web과 api가 같은 값을 읽어 수동 일치 제약이 사라진다. 바인딩을 고정해 설정 실수로 인한 외부 노출을 막는다.
+- 영향: 이미 초기화된 Postgres 볼륨은 기존 사용자·비밀번호를 유지하므로 기존 `.env` 값을 유지하거나 `docker compose down -v`(로컬 DB·Kafka 데이터 삭제)로 재초기화해야 한다. `.env.example`과 문서의 환경 변수 목록에 `POSTGRES_HOST_PORT`, `KAFKA_HOST_PORT`, `KAFKA_UI_HOST_PORT`, `WEB_PREVIEW_PORT` 추가. ADR-009의 포트는 기본값이 되었고, ADR-016의 "WEB_DEV_PORT는 vite 하드코딩과 일치" 제약은 대체됨. [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md), [로컬 실행 가이드](design/RUNBOOK.md).

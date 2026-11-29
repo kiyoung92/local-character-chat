@@ -1,0 +1,9 @@
+[project]
+name = "lcc-image-gen"
+version = "0.0.0"
+description = "mflux CLI environment for local avatar generation (FLUX.2 Klein 4B)"
+requires-python = ">=3.12,<3.13"
+dependencies = ["mflux==0.24.0"]
+
+[tool.uv]
+package = false

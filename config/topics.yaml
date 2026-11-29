@@ -1,0 +1,48 @@
+# Kafka 토픽 정의 (스키마: packages/shared/src/config/topics.schema.ts)
+# - make topics가 각 토픽을 base + .retry.30s + .retry.5m + .dlq 로 확장해 생성한다 (7 x 4 = 28개).
+# - retry 토픽은 기본 보존 기간, dlq 토픽은 dlq_retention_ms를 사용한다.
+# - key / events / consumers 는 문서화 목적 필드다.
+
+defaults:
+  partitions: 3
+  replication_factor: 1
+  retention_ms: 604800000 # 7일
+
+dlq_retention_ms: 2592000000 # 30일
+retry_tiers: ["30s", "5m"]
+
+topics:
+  - name: chat.message.v1
+    key: session_id
+    events: [created, edited, deleted]
+    consumers: [memory-chunker, memory-summarizer]
+
+  - name: chat.session.v1
+    key: session_id
+    events: [branch_switched, deleted]
+    consumers: [memory-purger]
+
+  - name: memory.summarize.urgent.v1
+    key: session_id
+    events: [requested]
+    consumers: [memory-summarizer-urgent]
+
+  - name: memory.summary.v1
+    key: session_id
+    events: [created]
+    consumers: [fact-extractor]
+
+  - name: character.version.v1
+    key: character_id
+    events: [published, deleted]
+    consumers: [character-indexer]
+
+  - name: image.generate.v1
+    key: character_id
+    events: [requested]
+    consumers: [image-generator]
+
+  - name: llm.call.v1
+    key: session_id
+    events: [completed, failed]
+    consumers: [trace-writer]

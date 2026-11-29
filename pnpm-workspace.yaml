@@ -1,0 +1,27 @@
+packages:
+  - apps/*
+  - packages/*
+
+# 의존성 버전은 항상 정확한 버전으로 고정한다 (^, ~ 접두사 금지)
+savePrefix: ''
+
+# pnpm 11은 의존성의 빌드 스크립트를 기본 차단한다 (strictDepBuilds 기본값 true).
+# 필요한 패키지만 명시적으로 허용하고, 불필요한 스크립트는 명시적으로 거부한다.
+allowBuilds:
+  # librdkafka 네이티브 바인딩 (node-pre-gyp prebuild 다운로드, node ABI 137 darwin-arm64 제공)
+  '@confluentinc/kafka-javascript': true
+  # Vitest에서 데코레이터 메타데이터 변환에 쓰는 SWC 바이너리
+  '@swc/core': true
+  # drizzle-kit 의존성
+  esbuild: true
+  # lefthook postinstall은 `lefthook install`만 수행한다. 훅 설치는 `make setup`에서 명시적으로 실행한다.
+  lefthook: false
+  # testcontainers(dockerode) 전이 의존성: 선택적 네이티브 가속/버전 확인용 스크립트라 불필요하다.
+  # 로컬 Docker 소켓만 사용하며(SSH 미사용) 순수 JS 경로로 동작한다.
+  cpu-features: false
+  ssh2: false
+  protobufjs: false
+
+# pnpm 11 기본값(install)은 `pnpm run`/`pnpm exec` 전에 node_modules가 lockfile과 어긋나면 조용히 install을 실행해
+# lockfile을 바꿀 수 있다. 자동 설치는 막고 경고로만 드러낸다 (의존성 변경은 명시적인 `pnpm install`로만 한다).
+verifyDepsBeforeRun: warn

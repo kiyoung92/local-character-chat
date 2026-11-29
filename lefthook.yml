@@ -1,0 +1,12 @@
+# pre-commit: 타입체크와 린트를 순차 실행한다.
+pre-commit:
+  parallel: false
+  commands:
+    typecheck:
+      glob: "*.{ts,tsx}"
+      # 프로젝트 참조 구조에서는 파일 단위 타입체크가 의미 없으므로 전체(증분) 타입체크를 실행한다
+      run: pnpm typecheck
+    lint:
+      glob: "*.{ts,tsx}"
+      # --no-warn-ignored: ignore 대상 파일이 스테이징돼도 경고로 실패하지 않게 한다
+      run: pnpm exec eslint --max-warnings 0 --no-warn-ignored {staged_files}
