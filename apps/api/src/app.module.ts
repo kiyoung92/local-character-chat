@@ -3,6 +3,7 @@ import type { DynamicModule } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 
+import { CharactersModule } from './characters/characters.module.js';
 import { ApiExceptionFilter } from './common/api-exception.filter.js';
 import { sanitizeRequestLog } from './common/host-allowlist.js';
 import { ZodResponseInterceptor } from './common/zod-response.interceptor.js';
@@ -39,6 +40,7 @@ export class AppModule {
         }),
         HealthModule,
         PersonasModule,
+        CharactersModule,
       ],
       providers: [
         { provide: APP_FILTER, useClass: ApiExceptionFilter },

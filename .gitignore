@@ -6,6 +6,8 @@ dist/
 *.tsbuildinfo
 coverage/
 .vite/
+# vitest 리포트·캐시 (JSON 리포트에 로컬 절대 경로가 들어가므로 커밋하지 않는다)
+/.vitest/
 
 # 로컬 환경 변수 (예시 파일만 커밋). .env.local, .env.production 등 모든 변형을 무시한다.
 .env

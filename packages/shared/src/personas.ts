@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { PersonaIdSchema } from './ids.js';
+import { DISALLOWED_CHARACTER_MESSAGE, hasNoNulCharacter } from './internal/text-rules.js';
 
 // 페르소나 API 계약 (GET/POST /api/personas, PATCH/DELETE /api/personas/:id).
 // 이름 중복은 허용하며, 알 수 없는 키는 거부한다 (strictObject → 400, path '').
@@ -8,10 +9,7 @@ import { PersonaIdSchema } from './ids.js';
 export const PERSONA_NAME_MAX_LENGTH = 80;
 export const PERSONA_DESCRIPTION_MAX_LENGTH = 2000;
 
-// PostgreSQL text 컬럼은 NUL(\u0000)을 저장할 수 없다 (SQLSTATE 22021 → 500).
-// 경계에서 미리 거부해 400 VALIDATION_FAILED로 응답하게 한다.
-const DISALLOWED_CHARACTER_MESSAGE = '사용할 수 없는 문자가 포함되어 있습니다.';
-const hasNoNulCharacter = (s: string): boolean => !s.includes('\u0000');
+// NUL(\u0000) 거부 규칙은 internal/text-rules.ts를 캐릭터 스키마와 공유한다.
 
 // 앞뒤 공백을 제거한 뒤 길이를 검사한다 (공백만 있는 이름은 거부)
 export const PersonaNameSchema = z

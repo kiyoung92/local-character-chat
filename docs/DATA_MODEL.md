@@ -4,6 +4,8 @@
 
 > **M1 I2 갱신**: 마이그레이션이 4개(`0000`~`0003`)가 되었다. `0003_personas_soft_delete`가 `personas.deleted_at`, 부분 인덱스, CHECK를 추가했다 (아래 `### 페르소나 soft delete (M1 I2)`). 아래 M0 서술의 "마이그레이션 3개"는 M0 시점 기준이다.
 >
+> **M1 I3 갱신**: 캐릭터 CRUD·버전 발행은 **스키마·마이그레이션 변경이 없다** (아래 `### 캐릭터 버전 발행 (M1 I3)`). 마이그레이션은 여전히 4개(`0000`~`0003`)다.
+>
 > M0에서 `packages/db`에 Drizzle 스키마 26개 테이블과 마이그레이션 3개(`0000`~`0002`, M0 보강 포함)로 구현되었다 (drizzle-orm 0.45.4 / drizzle-kit 0.31.11, PostgreSQL 16 + pgvector 0.8.7 + pg_trgm). 아래 `엔티티`의 SQL 요약은 설계 §11이며, 실제 제약·인덱스·삭제 정책은 `### M0 구현 확정 사항`이 우선한다. 스키마 원본은 `packages/db/src/schema/*.ts`.
 
 ## ER 다이어그램
@@ -154,6 +156,21 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - **I4 요구사항**: 세션 생성 트랜잭션에서 `persona_id`를 연결할 때 해당 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL` 조건)로 잠가야 한다. `FOR KEY SHARE`로는 soft delete의 `UPDATE`와 충돌하지 않아 삭제된 페르소나에 세션이 연결될 수 있다 ([ADR-026](DECISIONS.md)).
 - **Purger (M7)**: soft delete된 페르소나의 물리 삭제는 M7 Purger가 담당한다 (삭제 전파 검증과 함께). 그전까지 `deleted_at`이 있는 행은 남는다.
 
+### 캐릭터 버전 발행 (M1 I3)
+
+기존 테이블(`characters`, `character_versions`)과 제약만 사용하며 마이그레이션은 없다 (롤백은 PR 되돌리기). `characterVersions.lang`에 `.$type<CharacterLang>()`(타입만)과 주석을 추가했고 `make db-drift` 결과는 변하지 않는다. 저장소: `packages/db/src/repositories/characters.ts` ([ADR-027](DECISIONS.md), [ADR-028](DECISIONS.md)).
+
+- **생성**: 한 트랜잭션에서 `characters` INSERT → `character_versions` 버전 1 INSERT(`prompt_hash` 포함) → `characters.current_version_id` UPDATE. 실패하면 전부 롤백.
+- **발행**: `READ COMMITTED`. (1) `characters` 행을 단일 테이블 `SELECT ... WHERE id, owner_id, deleted_at IS NULL FOR NO KEY UPDATE`로 잠근다 (조인 없음). (2) 별도 문장으로 `current_version_id`의 `version_no`를 읽어 `baseVersionNo`와 비교한다. 같으면 `baseVersionNo + 1` 버전을 INSERT하고 `current_version_id`와 `updated_at`을 갱신한다. 이전 버전 행은 변하지 않는다 (0002 트리거가 UPDATE/DELETE를 거부). `NO KEY UPDATE`는 발행끼리는 직렬화하고 자식 행 INSERT의 FK 검사(`FOR KEY SHARE`)와는 충돌하지 않는다. 조인한 `FOR UPDATE`는 재평가(EvalPlanQual) 때문에 409가 404로 바뀌므로 쓰지 않는다. `character_versions_character_version_no_uq` 위반(23505)은 방어적으로 409.
+- **이름 변경**: `UPDATE characters SET name, updated_at ... WHERE deleted_at IS NULL` (버전 불변).
+- **삭제**: `UPDATE characters SET deleted_at = now(), updated_at = now() WHERE deleted_at IS NULL`. `character_versions`와 `chat_sessions`는 건드리지 않는다.
+- **삭제된 캐릭터의 대화 숨김은 조인 방식**: `chat_sessions.deleted_at`을 쓰지 않고 읽을 때 `characters.deleted_at IS NULL`을 조인한다 (페르소나 `sessionCount`가 이미 이 방식). **I4 요구사항**: 모든 세션 목록·개수 쿼리가 이 조인을 포함하고, 세션 생성 트랜잭션에서 캐릭터를 `SELECT ... FROM characters WHERE id, owner_id, deleted_at IS NULL FOR SHARE`(조인 없음)로 잠근 뒤 잠금 아래에서 `current_version_id`를 읽어 `chat_sessions.character_version_id`로 고정한다.
+- **`sessionCount`** (캐릭터): `chat_sessions`에서 같은 `character_id`·`owner_id`이고 `deleted_at IS NULL`인 행 수 (상관 서브쿼리).
+- **목록**: 활성 캐릭터를 `updated_at DESC, id ASC`, `descriptionPreview = left(description, 200)` (문자 단위).
+- **`lang`**: `ko`/`en`/`ja`는 zod에서만 검증하고 DB CHECK는 없다 (소유자 승인, 컬럼은 text).
+- **`prompt_hash` v1**: 소문자 16진 sha256, `JSON.stringify(["lcc.character-prompt.v1", lang, description, personality, scenario, greeting, alternateGreetings, exampleDialogs, systemPrompt, postHistoryInstructions])`의 UTF-8. 이름·`creator_notes`·`source_card`는 제외. (`packages/db/src/repositories/prompt-hash.ts`)
+- **알려진 한계(후속)**: 버전은 상한 없이 누적된다. `current_version_id`와 `chat_sessions.character_version_id`가 같은 캐릭터의 버전이라는 것은 DB가 보장하지 않는다 (복합 FK는 이후 expand 마이그레이션으로 검토, [프로젝트 현황](PROJECT_STATUS.md#i3-후속-작업-i3-리뷰qa에서-도출)).
+
 ### 로컬 DB 리셋 (M0 보강 이후 1회 필요)
 
 `0001_init`이 초기 M0 구현 이후 재작성되었으므로 그 이전 `0001`을 적용한 로컬 볼륨은 한 번 초기화한다: `docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`. 사용자 데이터가 없는 사전 릴리스 단계라 가능한 방식이다 ([ADR-019](DECISIONS.md), M1 I2의 `0003` 도입으로 `0001` 재생성 정책은 종료됨).
@@ -179,3 +196,5 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 | 2026-11-29 | `packages/db/migrations/0001_init.sql` | 26개 테이블, FK(`ALTER TABLE`로 후행), CHECK 기반 enum, HNSW/GIN/부분/유니크 인덱스 일체. **M0 보강에서 재생성됨** (FK 지원 인덱스, `messages_session_id_id_uq` + 복합 FK `messages_session_parent_fk`, `blob_variants_distinct_check`). 초기 M0 시점 버전과 다르므로 기존 볼륨은 리셋 필요 | 불가 (동일) |
 | 2026-11-29 | `packages/db/migrations/0002_character_versions_guard.sql` | 커스텀: `character_versions` BEFORE UPDATE OR DELETE 가드 트리거(`public.character_versions_guard()`). UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부, 캐릭터 삭제 cascade는 허용 | 가능 (`DROP TRIGGER`/`DROP FUNCTION`을 전방 마이그레이션으로 실행. Drizzle down은 없음) |
 | 2026-11-29 | `packages/db/migrations/0003_personas_soft_delete.sql` | `personas.deleted_at` 컬럼, 부분 인덱스 `personas_owner_created_idx (owner_id, created_at, id) WHERE deleted_at IS NULL`, CHECK `personas_deleted_not_default_check`. `personas_owner_default_uq`는 유지. drizzle-kit 생성 (직접 수정 없음) | 부분 가능 (수동 롤백 가능하나 soft delete된 페르소나가 비기본으로 되살아남. Drizzle down은 없음, 위 롤백 메모 참고) |
+
+M1 I3(캐릭터 CRUD)는 마이그레이션을 추가하지 않았다 (위 `### 캐릭터 버전 발행 (M1 I3)`).

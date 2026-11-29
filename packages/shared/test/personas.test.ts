@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CreateCharacterRequestSchema,
   CreatePersonaRequestSchema,
   PERSONA_DESCRIPTION_MAX_LENGTH,
   PERSONA_NAME_MAX_LENGTH,
@@ -149,6 +150,20 @@ describe('CreatePersonaRequestSchema', () => {
     expect(CreatePersonaRequestSchema.safeParse(null).success).toBe(false);
     expect(CreatePersonaRequestSchema.safeParse('name').success).toBe(false);
     expect(CreatePersonaRequestSchema.safeParse([]).success).toBe(false);
+  });
+});
+
+describe('내부 텍스트 규칙 공유 (캐릭터와 같은 NUL 규칙, 동작 변화 없음)', () => {
+  it('페르소나 NUL 메시지는 캐릭터 이름 NUL 메시지와 같은 문구다', () => {
+    const persona = CreatePersonaRequestSchema.safeParse({ name: 'a\u0000' });
+    const character = CreateCharacterRequestSchema.safeParse({ name: 'a\u0000' });
+
+    expect(persona.error?.issues[0]?.message).toBe('사용할 수 없는 문자가 포함되어 있습니다.');
+    expect(character.error?.issues[0]?.message).toBe(persona.error?.issues[0]?.message);
+  });
+
+  it('페르소나는 NUL만 거부한다 (이번 변경으로 짝 없는 서로게이트 규칙이 추가되지 않았다)', () => {
+    expect(CreatePersonaRequestSchema.safeParse({ name: 'a\ud800' }).success).toBe(true);
   });
 });
 

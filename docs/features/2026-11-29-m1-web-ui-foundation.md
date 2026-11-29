@@ -4,9 +4,9 @@
 
 ## 개요
 
-상태: 진행 중 (검증 완료, 병합 대기)
+상태: 완료 (병합됨, 이슈 #3 / PR #4)
 
-M1 대화 마일스톤의 7개 PR 중 첫 번째(I1)다. 브랜치 `feature/m1-web-ui-foundation`, 아직 커밋·병합되지 않았다. 후속 화면(캐릭터, 세션, 채팅)이 올라갈 UI 기반(Tailwind v4, shadcn 방식 컴포넌트, TanStack Router, 앱 셸, 홈, 플레이스홀더, 404)을 만들고, M0 상태 페이지와 테마 토글을 Tailwind로 전환한다. API·데이터 변경은 없다. 같은 브랜치에 `CLAUDE.md`의 "Claude는 사용자가 명시적으로 요청할 때만 병합" 규칙 변경이 포함된다 ([ADR-021](../DECISIONS.md)).
+M1 대화 마일스톤의 7개 PR 중 첫 번째(I1)다. 브랜치 `feature/m1-web-ui-foundation`, 이슈 #3 / PR #4로 `develop`에 병합되었다. 후속 화면(캐릭터, 세션, 채팅)이 올라갈 UI 기반(Tailwind v4, shadcn 방식 컴포넌트, TanStack Router, 앱 셸, 홈, 플레이스홀더, 404)을 만들고, M0 상태 페이지와 테마 토글을 Tailwind로 전환한다. API·데이터 변경은 없다. 같은 브랜치에 `CLAUDE.md`의 "Claude는 사용자가 명시적으로 요청할 때만 병합" 규칙 변경이 포함된다 ([ADR-021](../DECISIONS.md)).
 
 관련 결정: [ADR-011](../DECISIONS.md), [ADR-012](../DECISIONS.md), M1 동작 결정은 [REQUIREMENTS](../REQUIREMENTS.md#m1-동작-결정).
 
@@ -60,7 +60,7 @@ M1 대화 마일스톤의 7개 PR 중 첫 번째(I1)다. 브랜치 `feature/m1-w
 
 ## 커밋
 
-아직 커밋되지 않음 (사용자 요청 시 커밋). 해시는 문서에 적지 않는다.
+이슈 #3 / PR #4로 병합됨 (Squash and merge). 해시는 문서에 적지 않는다.
 
 ## 후속 작업
 

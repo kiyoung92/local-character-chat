@@ -1,5 +1,4 @@
 import type { NestApplicationOptions } from '@nestjs/common';
-import { FastifyAdapter } from '@nestjs/platform-fastify';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { err, ok, API_ERROR_CODES, ApiErrorSchema, LOCAL_USER_ID, PersonaIdSchema, PersonaListResponseSchema, PersonaSchema } from '@lcc/shared';
@@ -8,7 +7,7 @@ import type { PersonaRecord, PersonaRepository } from '@lcc/db';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { API_GLOBAL_PREFIX } from '../src/app.factory.js';
+import { API_GLOBAL_PREFIX, createApiFastifyAdapter } from '../src/app.factory.js';
 import { AppModule } from '../src/app.module.js';
 import { registerMutationGuard } from '../src/common/mutation-guard.js';
 import { PERSONA_REPOSITORY } from '../src/personas/personas.service.js';
@@ -58,7 +57,7 @@ async function createTestApp(repository: PersonaRepository): Promise<NestFastify
     .overrideProvider(PERSONA_REPOSITORY)
     .useValue(repository)
     .compile();
-  const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), APP_OPTIONS);
+  const app = moduleRef.createNestApplication<NestFastifyApplication>(createApiFastifyAdapter(), APP_OPTIONS);
   // createApp과 같은 순서: 가드 -> 전역 접두사
   registerMutationGuard(app.getHttpAdapter().getInstance(), config.env.allowedHosts, silentLogger());
   app.setGlobalPrefix(API_GLOBAL_PREFIX);

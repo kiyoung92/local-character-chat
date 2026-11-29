@@ -24,6 +24,10 @@ export { WORKSPACE_ROOT };
 
 export const TEST_DATABASE_URL = 'postgres://example_user:example_test_password@127.0.0.1:1/lcc_test';
 
+// 존재하지 않는 토크나이저 캐시 경로. 테스트가 개발자 PC의 .cache(수백 MB 토크나이저 로딩)에 의존하지 않고
+// 항상 빠르고 결정적인 휴리스틱 추정기로 시작하게 한다 (실제 토크나이저는 adapters의 패리티 테스트가 확인한다).
+export const NONEXISTENT_TOKENIZER_CACHE_DIR = '/example/nonexistent-tokenizer-cache';
+
 export function silentLogger(): Logger {
   return pino({ level: 'silent' });
 }
@@ -36,6 +40,7 @@ export function buildEnv(overrides: RawEnv = {}, workspaceRoot: string = WORKSPA
       KAFKA_BROKERS: '127.0.0.1:1',
       OLLAMA_BASE_URL: 'http://127.0.0.1:1',
       NODE_ENV: 'test',
+      TOKENIZER_CACHE_DIR: NONEXISTENT_TOKENIZER_CACHE_DIR,
       ...overrides,
     },
     workspaceRoot,

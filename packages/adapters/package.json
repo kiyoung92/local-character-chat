@@ -12,10 +12,12 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "tokenizers": "node --enable-source-maps dist/cli/fetch-tokenizers.js"
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "1.11.0",
+    "@huggingface/tokenizers": "0.2.0",
     "@lcc/core": "workspace:*",
     "@lcc/shared": "workspace:*",
     "pino": "10.4.0",

@@ -21,6 +21,7 @@ import type {
   SafetyClassifier,
   SafetyFilter,
   SettingsStore,
+  TokenCounter,
   Tokenizer,
   Tracer,
   VectorStore,
@@ -84,5 +85,15 @@ describe('@lcc/core 포트 타입', () => {
     expectTypeOf<EmbeddingProvider['dimensions']>().toBeNumber();
     expectTypeOf<Tokenizer['modelId']>().toBeString();
     expectTypeOf<Tokenizer['count']>().returns.toBeNumber();
+  });
+
+  it('TokenCounter는 modelId와 count만 가진 최소 포트이고 Tokenizer가 이를 확장한다 (캐릭터 토큰 추정용)', () => {
+    expectTypeOf<TokenCounter['modelId']>().toBeString();
+    expectTypeOf<TokenCounter['count']>().parameters.toEqualTypeOf<[text: string]>();
+    expectTypeOf<TokenCounter['count']>().returns.toBeNumber();
+    expectTypeOf<keyof TokenCounter>().toEqualTypeOf<'modelId' | 'count'>();
+    expectTypeOf<Tokenizer>().toExtend<TokenCounter>();
+    expectTypeOf<TokenCounter>().not.toExtend<Tokenizer>();
+    expectTypeOf<Tokenizer>().toHaveProperty('countMessages');
   });
 });

@@ -31,7 +31,8 @@ export const ChatModelProfileSchema = z.strictObject({
   // 프로필 단위 고정값 (요청마다 바꾸면 Ollama가 모델을 재로드한다)
   num_ctx: z.int().min(512).max(1_048_576),
   options: ChatProfileOptionsSchema,
-  // @huggingface/transformers 토크나이저 ID
+  // Hugging Face Hub 토크나이저 저장소 ID (예: Qwen/Qwen3-8B). @lcc/adapters가 @huggingface/tokenizers로 읽으며,
+  // 파일은 `make tokenizers`가 고정 리비전으로 미리 내려받는다 (런타임에는 네트워크를 쓰지 않는다).
   tokenizer: z.string().min(1),
   license: z.string().min(1),
   commercial_use: z.boolean(),

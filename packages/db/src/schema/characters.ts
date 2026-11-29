@@ -22,6 +22,7 @@ import type {
   BlobSha256,
   CardSpec,
   CharacterId,
+  CharacterLang,
   CharacterVersionId,
   CharacterVisibility,
   ImportId,
@@ -90,7 +91,9 @@ export const characterVersions = pgTable(
     postHistoryInstructions: text('post_history_instructions').notNull().default(''),
     // UI 전용 메모 (프롬프트에 넣지 않는다). 구조는 M5 카드 import에서 zod로 확정한다.
     creatorNotes: jsonb('creator_notes').$type<unknown>(),
-    lang: text('lang').notNull(),
+    // CHARACTER_LANGS 중 하나. DB CHECK 없이 API 경계의 zod로만 검증한다 (ADR-027, 타입만 좁힌다)
+    lang: text('lang').notNull().$type<CharacterLang>(),
+    // 프롬프트에 영향을 주는 필드 + lang의 sha256 (repositories/prompt-hash.ts, 'lcc.character-prompt.v1')
     promptHash: text('prompt_hash').notNull(),
     // 원본 카드 전체 (손실 없는 재내보내기용)
     sourceCard: jsonb('source_card').$type<unknown>(),

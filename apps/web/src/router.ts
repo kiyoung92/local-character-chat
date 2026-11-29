@@ -25,4 +25,9 @@ declare module '@tanstack/react-router' {
   interface Register {
     router: AppRouter;
   }
+
+  // 화면 이동과 함께 넘기는 일회성 상태 (예: 저장/삭제 뒤 도착 화면의 polite 상태 문구)
+  interface HistoryState {
+    readonly flash?: string;
+  }
 }

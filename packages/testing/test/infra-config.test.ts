@@ -26,6 +26,27 @@ function parseEnvExample(): ReadonlyMap<string, string> {
   return new Map(entries);
 }
 
+// 자격 증명성 변수 이름인지 판별한다: `_`로 나눈 세그먼트 중에 PASSWORD, SECRET, TOKEN, KEY(복수형 S 허용)가 있으면 자격 증명이다.
+// 부분 문자열이 아니라 세그먼트로 보므로 TOKENIZER_CACHE_DIR(토크나이저 경로)는 해당하지 않고,
+// HF_TOKEN, POSTGRES_PASSWORD, API_KEY(S), AUTH_TOKENS, CLIENT_SECRETS, TOKEN_VALUE 등은 계속 잡힌다.
+const CREDENTIAL_SEGMENT = /^(?:PASSWORD|SECRET|TOKEN|KEY)S?$/;
+
+function isCredentialName(name: string): boolean {
+  return name.split('_').some((segment) => CREDENTIAL_SEGMENT.test(segment));
+}
+
+// .env.example의 주석 처리된 `# KEY=VALUE` 문서 줄 목록 (설명 문장은 제외하고 대문자 변수 이름 형식만)
+function parseCommentedEnvExample(): ReadonlyMap<string, string> {
+  const entries: [string, string][] = [];
+  for (const line of readRootFile('.env.example').split('\n')) {
+    const match = /^#\s*([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
+    if (match !== null) {
+      entries.push([match[1] ?? '', match[2] ?? '']);
+    }
+  }
+  return new Map(entries);
+}
+
 // `make -n <args>`: 레시피를 실행하지 않고 출력만 얻는다
 function makeDryRun(...args: string[]): string {
   return execFileSync('make', ['-n', ...args], { cwd: WORKSPACE_ROOT, encoding: 'utf8', env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '' } });
@@ -257,6 +278,7 @@ describe('.env.example', () => {
       /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
       /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./,
       /\bAIza[0-9A-Za-z_-]{30,}/,
+      /\bhf_[A-Za-z0-9]{30,}/,
     ];
     for (const pattern of secretPatterns) {
       expect(text, String(pattern)).not.toMatch(pattern);
@@ -268,12 +290,62 @@ describe('.env.example', () => {
   });
 
   it('자격 증명 계열 값은 누가 봐도 예시 값이다 ("example" 포함)', () => {
-    const credentialKeys = [...env.keys()].filter((name) => /(PASSWORD|SECRET|TOKEN|KEY)/.test(name));
+    const credentialKeys = [...env.keys()].filter(isCredentialName);
     expect(credentialKeys).toContain('POSTGRES_PASSWORD');
     for (const name of credentialKeys) {
       expect(env.get(name), name).toMatch(/example/i);
     }
     expect(env.get('POSTGRES_USER')).toMatch(/example/i);
+  });
+
+  it('주석으로 문서화한 자격 증명 변수(HF_TOKEN 등)의 예시 값도 "example"을 포함한다', () => {
+    const commented = parseCommentedEnvExample();
+    expect(commented.has('HF_TOKEN')).toBe(true);
+    for (const [name, value] of commented) {
+      if (isCredentialName(name)) {
+        expect(value, name).toMatch(/example/i);
+      }
+    }
+  });
+
+  describe('자격 증명 이름 판별은 _ 세그먼트 기준이다 (TOKENIZER_CACHE_DIR 오탐 방지, 기존 탐지 유지)', () => {
+    it.each(['HF_TOKEN', 'API_KEY', 'POSTGRES_PASSWORD', 'CLIENT_SECRET', 'TOKEN', 'KEY', 'SECRET_VALUE', 'ACCESS_TOKEN_VALUE', 'SOME_API_KEY_ID', 'DB_PASSWORD', 'API_KEYS', 'AUTH_TOKENS', 'CLIENT_SECRETS', 'DB_PASSWORDS', 'KEYS_FILE'])(
+      '%s는 자격 증명으로 판별한다',
+      (name) => {
+        expect(isCredentialName(name)).toBe(true);
+      },
+    );
+
+    it.each(['TOKENIZER_CACHE_DIR', 'KEYBOARD_LAYOUT', 'MONKEY_PATH', 'SECRETARY_NAME', 'TOKENIZERS_DIR', 'MONKEYS_PATH', 'API_PORT', 'DATABASE_URL', 'BLOB_ROOT'])('%s는 자격 증명이 아니다', (name) => {
+      expect(isCredentialName(name)).toBe(false);
+    });
+
+    it('.env.example의 TOKENIZER_CACHE_DIR은 자격 증명 목록에 들어가지 않고 HF_TOKEN 이름은 판별된다', () => {
+      expect([...env.keys()].filter(isCredentialName)).not.toContain('TOKENIZER_CACHE_DIR');
+      expect(isCredentialName('HF_TOKEN')).toBe(true);
+    });
+  });
+
+  it('TOKENIZER_CACHE_DIR은 활성 항목이고 기본값이 adapters 설정(env.ts)의 기본값과 같다', () => {
+    const schema = readRootFile('packages/adapters/src/config/env.ts');
+    const defaultFromSchema = /DEFAULT_TOKENIZER_CACHE_DIR = '([^']+)'/.exec(schema)?.[1];
+
+    expect(defaultFromSchema).toBe('./.cache/tokenizers');
+    expect(env.get('TOKENIZER_CACHE_DIR')).toBe(defaultFromSchema);
+    // 서버 환경 스키마와 make tokenizers CLI 스키마가 같은 상수를 쓴다
+    expect([...schema.matchAll(/TOKENIZER_CACHE_DIR: filePath\.default\(DEFAULT_TOKENIZER_CACHE_DIR\)/g)]).toHaveLength(2);
+  });
+
+  it('TOKENIZER_CACHE_DIR 기본 경로는 gitignore된 .cache/ 아래다', () => {
+    expect(env.get('TOKENIZER_CACHE_DIR')?.startsWith('./.cache/')).toBe(true);
+  });
+
+  it('HF_TOKEN과 SKIP_TOKENIZERS는 주석 문서 줄로만 있고 활성 값으로 들어 있지 않다 (실제 토큰을 파일에 두지 않는다)', () => {
+    expect(env.has('HF_TOKEN')).toBe(false);
+    expect(env.has('SKIP_TOKENIZERS')).toBe(false);
+    const commented = parseCommentedEnvExample();
+    expect(commented.get('HF_TOKEN')).toBe('example-hf-token');
+    expect(commented.has('SKIP_TOKENIZERS')).toBe(true);
   });
 
   it('DATABASE_URL의 사용자/비밀번호도 예시 값이며 POSTGRES_USER/POSTGRES_PASSWORD와 같다', () => {
@@ -332,6 +404,17 @@ describe('.gitignore', () => {
     }
   });
 
+  it('git check-ignore: 토크나이저 캐시(.cache/tokenizers)는 무시하고 합성 테스트 픽스처는 무시하지 않는다 (T7)', () => {
+    const revision = 'b968826d9c46dd6066d109eabc6255188de91218';
+    for (const file of ['.cache/tokenizers/Qwen__Qwen3-8B/' + revision + '/tokenizer.json', '.cache/tokenizers/Qwen__Qwen3-8B/' + revision + '/tokenizer_config.json', '.cache/tokenizers/x']) {
+      expect(isIgnored(file), file).toBe(true);
+    }
+    const fixture = 'packages/adapters/test/fixtures/tokenizers/example__tiny/0123456789abcdef0123456789abcdef01234567';
+    for (const file of [`${fixture}/tokenizer.json`, `${fixture}/tokenizer_config.json`]) {
+      expect(isIgnored(file), file).toBe(false);
+    }
+  });
+
   it('git check-ignore: .env.example과 공유 설정은 무시하지 않는다', () => {
     for (const file of ['.env.example', '.claude/settings.json', 'apps/web/vite.env.ts', 'docker-compose.yml']) {
       expect(isIgnored(file), file).toBe(false);
@@ -358,6 +441,25 @@ describe('.gitignore', () => {
     expect(lines).not.toContain('.drafts/');
     expect(lines).not.toContain('.drafts');
     expect(lines).not.toContain('**/.drafts/');
+  });
+
+  // vitest JSON 리포트에는 로컬 절대 경로가 들어가므로 루트의 /.vitest/ 아래는 커밋하지 않는다
+  it('/.vitest/는 루트 고정 패턴으로 선언한다 (하위 경로의 .vitest는 무시하지 않는다)', () => {
+    expect(lines).toContain('/.vitest/');
+    expect(lines).not.toContain('.vitest/');
+    expect(lines).not.toContain('**/.vitest/');
+  });
+
+  it('git check-ignore: 루트의 .vitest 리포트(.vitest/json/output.json)는 무시한다', () => {
+    for (const file of ['.vitest/json/output.json', '.vitest/results.json', '.vitest/cache/x']) {
+      expect(isIgnored(file), file).toBe(true);
+    }
+  });
+
+  it('git check-ignore: 루트가 아닌 .vitest 경로와 비슷한 이름의 소스는 무시하지 않는다 (앵커링)', () => {
+    for (const file of ['apps/web/.vitest/x.json', 'docs/.vitest/x.json', 'vitest.config.ts', 'apps/web/vitest.config.ts']) {
+      expect(isIgnored(file), file).toBe(false);
+    }
   });
 
   it('git check-ignore: 루트의 .drafts 초안 파일은 무시한다', () => {
@@ -434,6 +536,42 @@ describe('Makefile (make -n)', () => {
     const targets = phony.trim().split(/\s+/);
     expect(targets).toContain('db-drift');
     expect(targets).toContain('kafka-ui');
+  });
+
+  it('.PHONY 목록과 help에 tokenizers 타깃이 있다', () => {
+    const phony = /^\.PHONY:(.*)$/m.exec(readRootFile('Makefile'))?.[1] ?? '';
+    expect(phony.trim().split(/\s+/)).toContain('tokenizers');
+    const output = execFileSync('make', ['help'], { cwd: WORKSPACE_ROOT, encoding: 'utf8', env: { PATH: process.env['PATH'] ?? '' } });
+    expect(output).toMatch(/tokenizers\s.*토크나이저/);
+  });
+
+  it('tokenizers 타깃은 빌드한 뒤 @lcc/adapters의 tokenizers 스크립트를 실행한다', () => {
+    const output = makeDryRun('tokenizers');
+    expect(output).toContain('pnpm build');
+    expect(output).toContain('pnpm --filter @lcc/adapters run tokenizers');
+    expect(output.indexOf('pnpm build')).toBeLessThan(output.indexOf('pnpm --filter @lcc/adapters run tokenizers'));
+    const adapters: unknown = JSON.parse(readRootFile('packages/adapters/package.json'));
+    const scripts: unknown = typeof adapters === 'object' && adapters !== null && 'scripts' in adapters ? adapters.scripts : undefined;
+    const tokenizersScript: unknown = typeof scripts === 'object' && scripts !== null && 'tokenizers' in scripts ? scripts.tokenizers : undefined;
+    expect(tokenizersScript).toContain('dist/cli/fetch-tokenizers.js');
+  });
+
+  it('setup은 pnpm build 뒤, git 훅 설치 전에 토크나이저를 받고 SKIP_TOKENIZERS=1이면 건너뛰는 분기가 있다', () => {
+    const output = makeDryRun('setup');
+    const build = output.indexOf('pnpm build');
+    const tokenizers = output.indexOf('pnpm --filter @lcc/adapters run tokenizers');
+    const hooks = output.indexOf('lefthook install');
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(tokenizers).toBeGreaterThan(build);
+    expect(hooks).toBeGreaterThan(tokenizers);
+    expect(output).toContain('SKIP_TOKENIZERS');
+    expect(output).toContain('${SKIP_TOKENIZERS:-0}');
+  });
+
+  it('토크나이저 다운로드는 setup/tokenizers에서만 실행된다 (test, test-unit, dev, build, typecheck, lint는 받지 않는다) (T8)', () => {
+    for (const target of ['test', 'test-unit', 'build', 'typecheck', 'lint', 'dev']) {
+      expect(makeDryRun(target), target).not.toContain('run tokenizers');
+    }
   });
 
   it('test는 typecheck -> lint -> pnpm test 순서다', () => {

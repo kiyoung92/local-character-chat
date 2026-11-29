@@ -15,7 +15,8 @@ Node.js 24.x, pnpm 11.x, Docker Desktop(docker compose v2), uv, Ollama (호스�
 ```bash
 make setup     # (참고: .env.example의 DB 사용자·비밀번호는 example_user/example_password 같은 예시 값이며 로컬 전용이다)
                # 의존성 설치(frozen lockfile), .env 생성(없을 때만), ollama pull(qwen3:8b, bge-m3, 없을 때만),
-               # uv sync --locked (tools/image-gen, SKIP_IMAGE_GEN=1이면 생략), pnpm build, lefthook 설치
+               # uv sync --locked (tools/image-gen, SKIP_IMAGE_GEN=1이면 생략), pnpm build,
+               # make tokenizers (Qwen/Qwen3-8B 토크나이저 파일 다운로드, SKIP_TOKENIZERS=1이면 생략), lefthook 설치
 make up        # docker compose up -d --wait (postgres, kafka가 healthy가 될 때까지 대기. kafka-ui는 띄우지 않음)
 make migrate   # 마이그레이션 적용 (멱등). M1 I2의 0003(personas.deleted_at 등)도 이 명령으로 적용한다
 make seed      # local 사용자 시드 (멱등)
@@ -29,9 +30,17 @@ make dev       # up -> build -> tsc watch + api + worker + web
 - api는 Host 헤더 허용 목록을 적용한다: 브라우저는 `http://127.0.0.1:5173` 또는 `http://localhost:5173`으로 접속한다. 그 외 Host(예: LAN IP, 임의 도메인)로 api를 직접 호출하면 421 `MISDIRECTED_REQUEST`. `API_PORT`/`WEB_DEV_PORT`를 바꾸면 api 허용 목록과 Vite dev 서버 포트·프록시 대상이 함께 바뀐다 (`apps/web/vite.config.ts`가 루트 `.env`와 `process.env`에서 같은 값을 읽는다). `API_HOST`를 루프백이 아닌 값으로 두면 api가 경고를 남긴다.
 - Ollama가 꺼져 있으면 api는 계속 동작하며 헬스가 `degraded`로 표시된다. `make check-prereqs`는 Ollama 서버 실행 여부도 확인하며, 꺼져 있으면 `make setup`의 `ollama pull`은 실패한다.
 
+## 토크나이저 파일 (M1 I3)
+
+캐릭터 편집기의 토큰 추정은 서버가 로컬 토크나이저 파일로 계산한다 ([ADR-029](../DECISIONS.md)).
+
+- `make tokenizers`: 기본 chat 프로필(`config/models.yaml`)의 토크나이저를 `TOKENIZER_CACHE_DIR`(기본 `./.cache/tokenizers`, gitignore)에 받는다. 고정 리비전의 URL에서 받아 sha256과 크기를 검증하고, 이미 올바른 파일은 다시 받지 않는다. `make setup`이 자동으로 실행하며 `SKIP_TOKENIZERS=1 make setup`으로 생략할 수 있다. 접근 승인이 필요한 모델은 `HF_TOKEN`이 있을 때만 받는다 (현재 매니페스트에는 없음).
+- 파일이 없거나 검증에 실패하면 api는 부팅 시 `tokenizer files unavailable; using heuristic token estimate (run make tokenizers)` 경고를 한 번 남기고 휴리스틱 추정을 쓴다. UI에는 "(대략적인 추정)"으로 표시된다.
+- 로드 시간은 부팅 시 약 0.2초, 프로세스 메모리는 약 350 MB 늘어난다 (참고/검증 환경 측정).
+
 ## API 직접 호출 (`curl`)
 
-`GET` 요청(예: `/api/health`, `/api/personas`)은 헤더 없이 호출할 수 있다. `POST`/`PUT`/`PATCH`/`DELETE`는 변경 요청 가드(CSRF 방어, M1 I2)가 `Origin` 없는 요청을 거부하므로 `Origin: http://127.0.0.1:<WEB_DEV_PORT>`(기본 포트 5173)를 직접 붙인다. 본문이 있으면 `Content-Type: application/json`, 본문이 없는 `DELETE`는 `Content-Type`을 보내지 않는다 (규칙과 예시는 [API 명세](../API.md#변경-요청-가드-m1-i2), [ADR-024](../DECISIONS.md)).
+`GET` 요청(예: `/api/health`, `/api/personas`, `/api/characters`)은 헤더 없이 호출할 수 있다. `POST`/`PUT`/`PATCH`/`DELETE`는 변경 요청 가드(CSRF 방어, M1 I2)가 `Origin` 없는 요청을 거부하므로 `Origin: http://127.0.0.1:<WEB_DEV_PORT>`(기본 포트 5173)를 직접 붙인다. 본문이 있으면 `Content-Type: application/json`, 본문이 없는 `DELETE`는 `Content-Type`을 보내지 않는다 (규칙과 예시는 [API 명세](../API.md#변경-요청-가드-m1-i2), [ADR-024](../DECISIONS.md)).
 
 ```bash
 curl -i -X POST http://127.0.0.1:3000/api/personas \

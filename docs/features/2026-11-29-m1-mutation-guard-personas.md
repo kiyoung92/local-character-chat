@@ -4,9 +4,9 @@
 
 ## 개요
 
-상태: 검증 완료 (PR 게시 대기)
+상태: 완료 (병합됨, 이슈 #5 / PR #6)
 
-M1 대화 마일스톤의 7개 PR 중 두 번째(I2)다. 브랜치 `feature/m1-mutation-guard-personas`, 아직 커밋·병합되지 않았다. 이슈·PR 번호는 아직 배정되지 않았다. 변경 요청 가드(CSRF 방어)를 도입하고, 첫 변경 엔드포인트로 페르소나 CRUD(`/api/personas`)와 `/settings`의 페르소나 UI를 만든다. 소유자 결정으로 페르소나 삭제는 soft delete이며 마이그레이션 `0003`이 추가되었다.
+M1 대화 마일스톤의 7개 PR 중 두 번째(I2)다. 브랜치 `feature/m1-mutation-guard-personas`, 이슈 #5 / PR #6으로 `develop`에 병합되었다. 변경 요청 가드(CSRF 방어)를 도입하고, 첫 변경 엔드포인트로 페르소나 CRUD(`/api/personas`)와 `/settings`의 페르소나 UI를 만든다. 소유자 결정으로 페르소나 삭제는 soft delete이며 마이그레이션 `0003`이 추가되었다.
 
 관련 결정: [ADR-024](../DECISIONS.md), [ADR-025](../DECISIONS.md), [ADR-026](../DECISIONS.md), [ADR-019](../DECISIONS.md)(종료), M1 동작 결정 [D6, D11](../REQUIREMENTS.md#m1-동작-결정). API는 [API 명세](../API.md#변경-요청-가드-m1-i2), 스키마는 [데이터 모델](../DATA_MODEL.md).
 
@@ -92,13 +92,13 @@ M1 대화 마일스톤의 7개 PR 중 두 번째(I2)다. 브랜치 `feature/m1-m
 
 ## 커밋
 
-브랜치 `feature/m1-mutation-guard-personas`, 아직 커밋되지 않음. 이슈·PR 번호는 아직 배정되지 않았다. 해시는 문서에 적지 않는다.
+브랜치 `feature/m1-mutation-guard-personas`, 이슈 #5 / PR #6으로 병합됨 (Squash and merge). 해시는 문서에 적지 않는다.
 
 ## 후속 작업
 
-- 커밋 후 이슈·PR 게시(소유자 요청 시).
+- ~~커밋 후 이슈·PR 게시~~ 완료 (이슈 #5 / PR #6, 병합됨).
 - I4: 세션 생성 트랜잭션에서 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL`)로 잠그고 경쟁 테스트 추가 (`FOR KEY SHARE`는 부족, [ADR-026](../DECISIONS.md)). 삭제 대화상자 "대화 N개" 문구(N>0)를 브라우저로 확인.
-- 예외 필터가 DB 에러를 로그에 남길 때 `pgErrorCode`/`constraint`만 남기도록 정리 (현재 `DrizzleQueryError` 전체에는 쿼리 파라미터가 포함됨).
+- ~~예외 필터가 DB 에러를 로그에 남길 때 `pgErrorCode`/`constraint`만 남기도록 정리~~ **해소됨 (I3, 2026-11-29)**: `internalErrorLog`가 `errName`/`pgCode`/`constraint`/스택 프레임만 남기고 메시지·`cause`는 남기지 않는다 ([기록](2026-11-29-m1-character-crud.md)).
 - pino-http 요청 직렬화기는 `host`만 정제하고 `origin`/`sec-fetch-site`는 원문으로 남으므로 `sanitizeHeaderForLog` 적용 검토.
 - M7: soft delete된 페르소나의 Purger 물리 삭제.
 - D6 참고: 페르소나를 수정하면 그 페르소나를 쓰는 세션의 이후 턴에 영향이 있다.

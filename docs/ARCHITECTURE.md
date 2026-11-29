@@ -180,6 +180,23 @@ flowchart LR
 - 구현: `apps/api/src/common/mutation-guard.ts`. 판정 함수 `evaluateMutationRequest`는 Fastify 없이 테스트할 수 있는 순수 함수이고, 허용 출처는 `buildAllowedOrigins(allowedHosts)`가 `http://` + 각 항목으로 만든다.
 - 모든 경로·모든 비안전 메서드에 적용한다 (경로 접두사 정규화 우회 방지). 판정 규칙은 [API 명세](API.md#변경-요청-가드-m1-i2), 결정 배경은 [ADR-024](DECISIONS.md).
 
+### 캐릭터 저장과 토큰 추정 (M1 I3)
+
+```mermaid
+flowchart LR
+  W[웹 편집기] -->|POST /api/characters/token-estimate| E[CharactersService]
+  E --> T[TokenEstimator: 부팅 시 로컬 토크나이저 로드]
+  W -->|POST /api/characters/:id/versions| C[CharactersService]
+  C --> R[createCharacterRepository]
+  R -->|FOR NO KEY UPDATE 잠금, 버전 INSERT| P[(Postgres)]
+  HF[Hugging Face Hub] -.->|make tokenizers 설치 시점만| F[(TOKENIZER_CACHE_DIR)]
+  F --> T
+```
+
+- 발행: `characters` 행 잠금 → 현재 버전 번호 조회 → 기준 버전과 같으면 `base+1` INSERT, 아니면 409. 이름(`PATCH`)은 버전을 만들지 않는다.
+- 추정: 시스템 프롬프트·설명·성격·시나리오·예시 대화(슬롯 ①)만 세며, 파일이 없으면 휴리스틱(`method: heuristic`)으로 대체한다. 동기 CPU 작업이므로 스트리밍과 같은 프로세스에서는 워커 스레드를 검토한다 (I5/I6).
+- 요청 본문은 전역 4 MiB로 제한된다 ([ADR-030](DECISIONS.md)).
+
 ### 인증/인가
 
 계정 기능 없음. `CurrentUser` 포트가 고정 `local` 사용자를 반환한다. 모든 소유 테이블에 `owner_id`가 있어 멀티유저로 확장 가능하다.
@@ -220,9 +237,9 @@ flowchart LR
 - `packages/shared`: zod 스키마 단일 원천 (API DTO, SSE, Kafka 이벤트, Character Card).
 - DTO 검증은 class-validator 대신 zod + `ZodValidationPipe`.
 - **저장소 위치 (M1 I2, [ADR-025](DECISIONS.md))**: Drizzle 기반 저장소는 `@lcc/db`(`packages/db/src/repositories/*`)에 두고 `@lcc/db`에서 export한다 (`createPersonaRepository(db)`). 새 `@lcc/core` 포트를 만들지 않는다 (포트는 18개 유지, 아키텍처 테스트가 검사). 예상된 실패는 `@lcc/shared`의 `Result`(`ok`/`err`)와 `kind` 판별 유니온(`not_found`, `conflict`)으로 돌려주고, api 서비스가 이를 DTO 또는 `ApiHttpException`으로 변환한다. api는 DI 토큰 `PERSONA_REPOSITORY`를 `DB_CLIENT`에서 만든다 (`apps/api/src/personas/*`).
-- **동시성**: 기본 페르소나를 켜는 쓰기는 사용자(owner) 행을 `FOR NO KEY UPDATE`로 잠가 직렬화한다 ([데이터 모델](DATA_MODEL.md)).
+- **동시성**: 기본 페르소나를 켜는 쓰기는 사용자(owner) 행을 `FOR NO KEY UPDATE`로 잠가 직렬화한다 ([데이터 모델](DATA_MODEL.md)). 캐릭터 버전 발행은 `characters` 행을 `FOR NO KEY UPDATE`로 잠가(단일 테이블, 조인 없음) 직렬화하고 버전 번호는 별도 문장으로 읽는다 ([ADR-027](DECISIONS.md)). 삭제된 캐릭터의 대화는 조회 시 조인으로 숨긴다 ([ADR-028](DECISIONS.md)).
 - 패키지 의존 방향: api → `@lcc/db`, `@lcc/core`(타입), `@lcc/shared`. web은 `@lcc/shared`만 의존한다.
-- 로깅: nestjs-pino (JSON). 민감 헤더 redact. `NODE_ENV=development`이고 `pino-pretty`가 있을 때만 pretty 출력. 트레이스는 `llm_calls`와 `trace_id` (M3).
+- 로깅: nestjs-pino (JSON). 민감 헤더 redact. 5xx는 `ApiExceptionFilter`가 `{ errName, pgCode?, constraint?, 스택 프레임 }`만 남기고 예외 메시지·`cause`·요청 본문은 남기지 않는다 (M1 I3). `NODE_ENV=development`이고 `pino-pretty`가 있을 때만 pretty 출력. 트레이스는 `llm_calls`와 `trace_id` (M3).
 - HTTP 에러: 모든 에러는 `ApiError { error: { code, message, details? } }`로 변환하며 본문에 스택을 싣지 않는다 ([API 명세](API.md)).
 - 설정 에러: env/YAML 검증 실패는 변수·경로 이름만 출력하고 값은 출력하지 않으며 종료 코드 1.
 - 종료: api는 SIGTERM/SIGINT 명시 핸들러, worker는 라이프사이클 서비스. 둘 다 정상 종료 시 종료 코드 0 ([ADR-014](DECISIONS.md)).
@@ -235,6 +252,7 @@ flowchart LR
 
 | 서비스 | 호출 방식 | 경계(포트) |
 |---|---|---|
+| Hugging Face Hub | **설치 시점만**: `make tokenizers`가 고정 호스트의 고정 리비전 URL을 호출 (타임아웃, sha256·크기 검증, 원자적 저장). 런타임 호출 없음. 로컬 파일을 부팅 시 한 번 로드하는 `TokenEstimator` (`@lcc/adapters`) 뒤에 있으며 `TokenCounter` 포트(`@lcc/core`)로 분리된다 ([ADR-029](DECISIONS.md)) | TokenCounter |
 | Ollama | HTTP `/api/chat`, `/api/embed` (M1), `/api/version`, `/api/tags` (M0, zod 검증, 오류 종류 `timeout`/`connection`/`http_status`/`invalid_response`, 태그 정규화 `bge-m3`→`bge-m3:latest`) | LlmProvider, EmbeddingProvider |
 | Kafka | `@confluentinc/kafka-javascript` 1.11.0 (`KafkaJS` 호환 API), idempotent producer acks=all. M0: admin(health 프로브, `ensureTopics`), producer 연결 확인만 | EventBus/EventConsumer, OutboxRelay |
 | mflux | 인자 배열 spawn (셸 미사용) | ImageGenerator |

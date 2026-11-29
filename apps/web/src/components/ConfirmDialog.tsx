@@ -3,6 +3,9 @@ import type { ReactNode, SyntheticEvent } from 'react';
 
 import { Button } from './ui/button';
 
+// 요청 중(aria-disabled) 버튼의 모양
+const PENDING_CLASS = 'aria-disabled:cursor-progress aria-disabled:opacity-75';
+
 interface ConfirmDialogProps {
   readonly open: boolean;
   readonly title: string;
@@ -10,7 +13,7 @@ interface ConfirmDialogProps {
   readonly description: ReactNode;
   readonly confirmLabel: string;
   readonly cancelLabel?: string;
-  // 요청 중에는 두 버튼과 Esc 닫기를 막는다
+  // 요청 중에는 두 버튼과 Esc 닫기를 막는다 (버튼은 포커스를 잃지 않도록 disabled 대신 aria-disabled로 막는다)
   readonly pending?: boolean;
   // 실패 시 대화상자 안에 보여줄 오류 문구
   readonly error?: string | undefined;
@@ -66,6 +69,19 @@ export function ConfirmDialog({
     }
   }, [open, nativeCloseCount]);
 
+  // 요청 중에는 반복 클릭을 무시한다
+  const handleConfirm = () => {
+    if (!pending) {
+      onConfirm();
+    }
+  };
+
+  const handleCancelClick = () => {
+    if (!pending) {
+      onClose();
+    }
+  };
+
   // Esc: 요청 중이면 무시하고, 아니면 부모에게 닫기를 요청한다
   const handleCancel = (event: SyntheticEvent<HTMLDialogElement>) => {
     event.preventDefault();
@@ -109,10 +125,22 @@ export function ConfirmDialog({
             </p>
           )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button ref={cancelRef} variant="outline" onClick={onClose} disabled={pending}>
+            <Button
+              ref={cancelRef}
+              variant="outline"
+              className={PENDING_CLASS}
+              onClick={handleCancelClick}
+              aria-disabled={pending ? true : undefined}
+            >
               {cancelLabel}
             </Button>
-            <Button variant="destructive" onClick={onConfirm} disabled={pending} aria-busy={pending}>
+            <Button
+              variant="destructive"
+              className={PENDING_CLASS}
+              onClick={handleConfirm}
+              aria-disabled={pending ? true : undefined}
+              aria-busy={pending}
+            >
               {confirmLabel}
             </Button>
           </div>
