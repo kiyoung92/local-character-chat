@@ -162,7 +162,7 @@ export function PersonaForm({ persona, pending, onSubmit, onCancel }: PersonaFor
           aria-describedby={errors.name === undefined ? ids.nameHint : `${ids.nameError} ${ids.nameHint}`}
         />
         {errors.name === undefined ? null : (
-          <p id={ids.nameError} className="m-0 text-sm text-destructive">
+          <p id={ids.nameError} className="m-0 text-sm text-destructive-text">
             {errors.name}
           </p>
         )}
@@ -191,7 +191,7 @@ export function PersonaForm({ persona, pending, onSubmit, onCancel }: PersonaFor
           }
         />
         {errors.description === undefined ? null : (
-          <p id={ids.descriptionError} className="m-0 text-sm text-destructive">
+          <p id={ids.descriptionError} className="m-0 text-sm text-destructive-text">
             {errors.description}
           </p>
         )}

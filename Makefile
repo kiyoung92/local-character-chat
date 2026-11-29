@@ -10,7 +10,7 @@ export PROMPT
 # 기본 Ollama 모델 (config/models.yaml의 defaults와 일치해야 한다)
 OLLAMA_DEFAULT_MODELS := qwen3:8b bge-m3
 
-.PHONY: help setup check-prereqs up down kafka-ui dev build migrate db-drift topics seed typecheck lint test test-unit e2e image-test
+.PHONY: help setup check-prereqs up down kafka-ui dev build migrate db-drift topics seed tokenizers typecheck lint test test-unit e2e image-test
 
 help: ## 사용 가능한 타깃 목록을 출력한다
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -25,7 +25,7 @@ check-prereqs: ## 필수 도구(node 24, pnpm 11, docker compose v2, uv, ollama)
 	@command -v ollama >/dev/null 2>&1 || { echo "error: ollama is required (https://ollama.com)" >&2; exit 1; }
 	@ollama list >/dev/null 2>&1 || { echo "error: ollama server is not running (start the Ollama app)" >&2; exit 1; }
 
-setup: check-prereqs ## 의존성 설치, .env 생성, Ollama 모델 pull, image-gen venv, 빌드, git 훅 설치
+setup: check-prereqs ## 의존성 설치, .env 생성, Ollama 모델 pull, image-gen venv, 빌드, 토크나이저 다운로드, git 훅 설치
 	pnpm install --frozen-lockfile
 	@if [ -f .env ]; then echo ".env already exists; leaving it unchanged"; else cp .env.example .env && echo "created .env from .env.example"; fi
 	@installed="$$(ollama list | awk 'NR > 1 { print $$1 }')"; \
@@ -42,6 +42,11 @@ setup: check-prereqs ## 의존성 설치, .env 생성, Ollama 모델 pull, image
 		uv sync --locked --project tools/image-gen; \
 	fi
 	pnpm build
+	@if [ "$${SKIP_TOKENIZERS:-0}" = "1" ]; then \
+		echo "SKIP_TOKENIZERS=1: skipping tokenizer download (token estimates fall back to a heuristic)"; \
+	else \
+		pnpm --filter @lcc/adapters run tokenizers; \
+	fi
 	pnpm exec lefthook install
 
 up: ## 로컬 인프라(postgres, kafka)를 기동하고 healthy까지 기다린다 (kafka-ui는 make kafka-ui)
@@ -85,6 +90,11 @@ seed: build ## local 사용자 시드 (멱등)
 
 topics: build ## config/topics.yaml 기준 Kafka 토픽 생성 (멱등)
 	pnpm --filter @lcc/worker run topics
+
+# 고정 리비전의 토크나이저 파일을 내려받아 sha256을 검증한다 (이미 받은 파일은 건너뛴다).
+# 매니페스트의 모든 항목: pnpm --filter @lcc/adapters run tokenizers --all
+tokenizers: build ## 기본 chat 모델 토크나이저 파일을 TOKENIZER_CACHE_DIR(기본 ./.cache/tokenizers)에 내려받는다
+	pnpm --filter @lcc/adapters run tokenizers
 
 typecheck: ## 전체 타입체크
 	pnpm typecheck

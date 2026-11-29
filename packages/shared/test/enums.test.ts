@@ -9,8 +9,10 @@ import {
   BLOB_VARIANTS,
   BlobVariantSchema,
   CARD_SPECS,
+  CHARACTER_LANGS,
   CHARACTER_VISIBILITIES,
   CardSpecSchema,
+  CharacterLangSchema,
   CharacterVisibilitySchema,
   GPU_LEASE_MODES,
   GpuLeaseModeSchema,
@@ -28,6 +30,8 @@ import {
   RERANK_MODES,
   RerankModeSchema,
   RerankerProviderSchema,
+  TOKEN_ESTIMATE_METHODS,
+  TokenEstimateMethodSchema,
 } from '../src/index.js';
 
 interface EnumCase {
@@ -66,6 +70,8 @@ const CASES: readonly EnumCase[] = [
     expected: ['queued', 'running', 'succeeded', 'failed', 'cancelled'],
   },
   { name: 'CardSpec', values: CARD_SPECS, schema: CardSpecSchema, expected: ['chara_card_v2', 'chara_card_v3'] },
+  { name: 'CharacterLang', values: CHARACTER_LANGS, schema: CharacterLangSchema, expected: ['ko', 'en', 'ja'] },
+  { name: 'TokenEstimateMethod', values: TOKEN_ESTIMATE_METHODS, schema: TokenEstimateMethodSchema, expected: ['tokenizer', 'heuristic'] },
 ];
 
 describe('공유 열거형 (DB CHECK, DTO, UI의 단일 원천)', () => {
@@ -93,4 +99,13 @@ describe('공유 열거형 (DB CHECK, DTO, UI의 단일 원천)', () => {
       });
     });
   }
+});
+
+describe('CharacterLangSchema 오류 메시지 (DB CHECK 없이 zod로만 검증, ADR-027)', () => {
+  it('허용되지 않는 값은 한글 안내 메시지로 거부한다', () => {
+    const result = CharacterLangSchema.safeParse('fr');
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toMatchObject([{ message: '언어는 한국어, English, 日本語 중에서 선택하세요.' }]);
+  });
 });

@@ -39,8 +39,9 @@
 | M0 보강 (Host 허용 목록, DB 제약·트리거, pool 타임아웃 등 리뷰 반영) | 완료 | [M0 보강](features/2026-11-29-m0-hardening.md) |
 | GitHub 협업 설정 (이슈·PR 템플릿, SECURITY.md, 브랜치 모델) | 완료 | [기록](features/2026-11-29-github-collaboration-setup.md) |
 | M1 대화 (캐릭터·페르소나 CRUD, 세션, 스트리밍, 취소·재개, 모델 선택) | 진행 중 | [LLM·모델](design/LLM_AND_MODELS.md), [PROJECT_STATUS](PROJECT_STATUS.md)의 M1 계획 |
-| M1 PR1 (I1) 웹 UI 기반 (Tailwind v4, shadcn 방식 컴포넌트, TanStack Router, 홈·플레이스홀더·404) | 진행 중 (검증 완료, 병합 대기) | [기록](features/2026-11-29-m1-web-ui-foundation.md) |
-| M1 PR2 (I2) 변경 요청 가드 + 페르소나 CRUD (CSRF 방어, `/api/personas`, `/settings` 페르소나 UI, soft delete) | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-29-m1-mutation-guard-personas.md) |
+| M1 PR1 (I1) 웹 UI 기반 (Tailwind v4, shadcn 방식 컴포넌트, TanStack Router, 홈·플레이스홀더·404) | 완료 (병합됨, 이슈 #3 / PR #4) | [기록](features/2026-11-29-m1-web-ui-foundation.md) |
+| M1 PR2 (I2) 변경 요청 가드 + 페르소나 CRUD (CSRF 방어, `/api/personas`, `/settings` 페르소나 UI, soft delete) | 완료 (병합됨, 이슈 #5 / PR #6) | [기록](features/2026-11-29-m1-mutation-guard-personas.md) |
+| M1 PR3 (I3) 캐릭터 CRUD + 버전 발행 + 편집기 (`/api/characters`, 토큰 추정, 홈 그리드, 편집·상세·삭제 UI) | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-29-m1-character-crud.md) |
 | M2 분기 (재생성·수정·분기 전환) | 계획 | [데이터 모델](DATA_MODEL.md) |
 | M3 이벤트 (outbox, Kafka, retry/DLQ, TraceWriter, 디버그 패널) | 계획 | [이벤트](design/EVENT_ARCHITECTURE.md) |
 | M4 기억 (청크, 계층 요약, 사실 추출, 하이브리드 검색, GPU 스케줄러) | 계획 | [기억 시스템](design/MEMORY_SYSTEM.md) |
@@ -73,13 +74,13 @@
 | D4 | 스트리밍 중 전송 | 차단: UI 비활성화, 서버는 409 `GENERATION_IN_PROGRESS` |
 | D5 | 페르소나 | 선택 사항. 기본 페르소나 미리 선택. 없으면 `{{user}}`는 한국어 "사용자", 그 외 "User" |
 | D6 | 페르소나 고정 | 세션 생성 시점에 고정. **참고(I2)**: 고정은 세션이 어떤 페르소나를 참조하는지를 뜻한다. 페르소나 행의 이름·설명을 수정하면 그 페르소나를 쓰는 세션의 이후 턴에 반영된다 (불변 버전이 아님) |
-| D7 | 캐릭터 저장 | 저장할 때마다 새 불변 버전 발행. `PATCH`는 버전 외 필드(예: 이름), 내용 변경은 `POST .../versions`. 기준 `version_no` 필수, 불일치 시 409 |
+| D7 | 캐릭터 저장 | 저장할 때마다 새 불변 버전 발행. `PATCH`는 버전 외 필드(예: 이름), 내용 변경은 `POST .../versions`. 기준 `version_no` 필수, 불일치 시 409. **I3 확정 (Q1a)**: `characters.name`은 버전 밖이며 이름을 바꾸면 그 캐릭터를 쓰는 모든 기존 세션의 이후 턴에 적용된다 (D6과 같은 방식). 따라서 과거 프롬프트에서 `{{char}}`가 가리킨 이름은 재현되지 않으며 이는 수용된 동작이다 ([ADR-027](DECISIONS.md)) |
 | D8 | 편집기 필드 | 버전의 모든 필드(설명, 성격, 시나리오, 첫 인사, 대체 인사, 예시 대화, 시스템 프롬프트, post-history, lang). 고급 항목은 접어 둠. `creator_notes`, `source_card`, 태그, `visibility`, 아바타 제외 |
 | D9 | lang | 고정 목록 ko/en/ja, 기본 ko |
 | D10 | 모델 선택 | 세션 생성 시 선택 + 채팅 헤더에서 변경(다음 턴부터 적용). 전역 기본 모델 UI 없음 |
 | D11 | 삭제 | 확인 대화상자(이름·영향받는 세션 수 표시). 소프트 삭제, 즉시 숨김, 복원 없음. 캐릭터 삭제 시 세션도 숨김. 페르소나 삭제 허용(세션은 페르소나 없음 상태). **I2 확정**: 페르소나 삭제도 soft delete(`deleted_at`, 즉시 숨김, 복원 없음, 물리 삭제는 M7 Purger)이며, 삭제 시 이 페르소나를 쓰던 세션(삭제된 세션 포함)의 `persona_id`를 같은 트랜잭션에서 비운다 ([ADR-026](DECISIONS.md)). 삭제된 페르소나는 목록에서 빠지고 수정·삭제 요청은 404 |
 | D12 | 세션 제목 | 편집 가능. 비어 있으면 "<캐릭터 이름> · <생성 일시>". 목록에 마지막 메시지 미리보기 |
 | D13 | 컨텍스트 초과 | 가장 오래된 턴 제외 + "오래된 대화 일부가 문맥에서 제외되었습니다" 안내 (M4까지 예외, [ADR-022](DECISIONS.md)) |
-| D14 | 캐릭터 정의 3000 토큰 초과 | 경고 + 추정치 표시, 저장은 허용 |
+| D14 | 캐릭터 정의 3000 토큰 초과 | 경고 + 추정치 표시, 저장은 허용. **I3 확정 (Q6b)**: 추정은 서버의 실제 토크나이저(`@huggingface/tokenizers`, 기본 chat 프로필 `Qwen/Qwen3-8B`)가 계산하며, 파일이 없으면 "(대략적인 추정)"으로 표시되는 휴리스틱으로 대체한다. 세는 대상은 슬롯 ①(시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화)이며 플랫폼 규칙·채팅 템플릿은 I5 전까지 제외한다 ([ADR-029](DECISIONS.md)) |
 | D15 | 플랫폼 규칙 | 언어별 최소·중립 롤플레이 템플릿을 저장소에 커밋. 덮어쓰기 UI 없음 |
 | D16 | 홈 | 캐릭터 그리드 + "최근 대화" 목록 |

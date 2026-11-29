@@ -54,3 +54,14 @@ export type ImageGenerationStatus = z.infer<typeof ImageGenerationStatusSchema>;
 export const CARD_SPECS = ['chara_card_v2', 'chara_card_v3'] as const;
 export const CardSpecSchema = z.enum(CARD_SPECS);
 export type CardSpec = z.infer<typeof CardSpecSchema>;
+
+// 캐릭터 버전 언어 (character_versions.lang). 예외적으로 DB CHECK 제약 없이 zod로만 검증한다 (ADR-027).
+// 값을 추가할 때 마이그레이션은 필요 없지만, 이미 저장된 값을 빼면 응답 검증이 실패하므로 제거하지 않는다.
+export const CHARACTER_LANGS = ['ko', 'en', 'ja'] as const;
+export const CharacterLangSchema = z.enum(CHARACTER_LANGS, { error: '언어는 한국어, English, 日本語 중에서 선택하세요.' });
+export type CharacterLang = z.infer<typeof CharacterLangSchema>;
+
+// 토큰 추정 방식 (DB에 저장하지 않는다). tokenizer = 모델 토크나이저, heuristic = 토크나이저 파일이 없을 때의 대략적인 추정
+export const TOKEN_ESTIMATE_METHODS = ['tokenizer', 'heuristic'] as const;
+export const TokenEstimateMethodSchema = z.enum(TOKEN_ESTIMATE_METHODS);
+export type TokenEstimateMethod = z.infer<typeof TokenEstimateMethodSchema>;

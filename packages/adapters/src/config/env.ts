@@ -47,6 +47,8 @@ const portNumber = z.coerce
 // 상대 경로는 워크스페이스 루트 기준
 const filePath = z.string().min(1, { error: 'must not be empty' });
 
+export const DEFAULT_TOKENIZER_CACHE_DIR = './.cache/tokenizers';
+
 export const ServerEnvSchema = z.object({
   NODE_ENV: z.enum(NODE_ENVS, { error: `must be one of ${NODE_ENVS.join(', ')}` }).default('development'),
   LOG_LEVEL: z.enum(LOG_LEVELS, { error: `must be one of ${LOG_LEVELS.join(', ')}` }).default('info'),
@@ -70,6 +72,8 @@ export const ServerEnvSchema = z.object({
   BLOB_ROOT: filePath.default('./data'),
   MODELS_CONFIG_PATH: filePath.default('./config/models.yaml'),
   TOPICS_CONFIG_PATH: filePath.default('./config/topics.yaml'),
+  // `make tokenizers`가 토크나이저 파일을 내려받는 디렉터리 (gitignore된 .cache/ 아래). 런타임에는 읽기만 한다.
+  TOKENIZER_CACHE_DIR: filePath.default(DEFAULT_TOKENIZER_CACHE_DIR),
   HEALTH_TIMEOUT_MS: z.coerce
     .number({ error: 'must be an integer number of milliseconds' })
     .int({ error: 'must be an integer number of milliseconds' })
@@ -98,6 +102,7 @@ export interface ServerEnv {
   readonly blobRoot: string;
   readonly modelsConfigPath: string;
   readonly topicsConfigPath: string;
+  readonly tokenizerCacheDir: string;
   readonly healthTimeoutMs: number;
 }
 
@@ -168,14 +173,18 @@ export function formatEnvIssues(issues: readonly EnvIssue[]): string {
   return `invalid environment: ${issues.map((issue) => `${issue.variable} ${issue.message}`).join('; ')}`;
 }
 
+function envError(error: z.ZodError): EnvError {
+  const issues = error.issues.map((issue) => {
+    const variable = issue.path.map(String).join('.');
+    return { variable: variable === '' ? '(root)' : variable, message: issue.message };
+  });
+  return { kind: 'invalid_env', message: formatEnvIssues(issues), issues };
+}
+
 export function parseServerEnv(raw: RawEnv, workspaceRoot: string): Result<ServerEnv, EnvError> {
   const parsed = ServerEnvSchema.safeParse(dropEmpty(raw));
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue) => {
-      const variable = issue.path.map(String).join('.');
-      return { variable: variable === '' ? '(root)' : variable, message: issue.message };
-    });
-    return err({ kind: 'invalid_env', message: formatEnvIssues(issues), issues });
+    return err(envError(parsed.error));
   }
   const env = parsed.data;
   const resolve = (value: string): string => path.resolve(workspaceRoot, value);
@@ -200,6 +209,39 @@ export function parseServerEnv(raw: RawEnv, workspaceRoot: string): Result<Serve
     blobRoot: resolve(env.BLOB_ROOT),
     modelsConfigPath: resolve(env.MODELS_CONFIG_PATH),
     topicsConfigPath: resolve(env.TOPICS_CONFIG_PATH),
+    tokenizerCacheDir: resolve(env.TOKENIZER_CACHE_DIR),
     healthTimeoutMs: env.HEALTH_TIMEOUT_MS,
+  });
+}
+
+// `make tokenizers` CLI 전용 환경 변수. DATABASE_URL 등 서버 설정 없이도 실행할 수 있게 따로 검증한다.
+// HF_TOKEN은 접근 승인이 필요한(gated) 토크나이저를 받을 때만 쓰며 ServerEnv에는 넣지 않는다 (로그/오류에 값을 남기지 않는다).
+export const TokenizerEnvSchema = z.object({
+  MODELS_CONFIG_PATH: filePath.default('./config/models.yaml'),
+  TOKENIZER_CACHE_DIR: filePath.default(DEFAULT_TOKENIZER_CACHE_DIR),
+  HF_TOKEN: z.string({ error: 'must be a string' }).optional(),
+});
+
+export interface TokenizerEnv {
+  readonly workspaceRoot: string;
+  // 절대 경로
+  readonly modelsConfigPath: string;
+  readonly tokenizerCacheDir: string;
+  // 앞뒤 공백을 제거한 값. 비어 있으면 undefined
+  readonly hfToken: string | undefined;
+}
+
+export function parseTokenizerEnv(raw: RawEnv, workspaceRoot: string): Result<TokenizerEnv, EnvError> {
+  const parsed = TokenizerEnvSchema.safeParse(dropEmpty(raw));
+  if (!parsed.success) {
+    return err(envError(parsed.error));
+  }
+  const env = parsed.data;
+  const token = env.HF_TOKEN?.trim();
+  return ok({
+    workspaceRoot,
+    modelsConfigPath: path.resolve(workspaceRoot, env.MODELS_CONFIG_PATH),
+    tokenizerCacheDir: path.resolve(workspaceRoot, env.TOKENIZER_CACHE_DIR),
+    hfToken: token === undefined || token === '' ? undefined : token,
   });
 }

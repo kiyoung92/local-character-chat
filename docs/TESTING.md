@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> M1 I2(변경 요청 가드 + 페르소나) 기준 실제 구성이다. vitest 결과: **71 파일 / 1617 테스트 통과** (3회차 검증, typecheck·lint·`make db-drift`·web build도 통과. 이전 기준: M1 PR1 64 / 1229, I2 1회차 71 / 1587, 2회차 71 / 1598, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 시점은 58 / 1103, M0 보강 시점은 56 / 1006. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2 신규 파일은 그 아래 목록에 따로 적었다) GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 시점은 58 / 1103, M0 보강 시점은 56 / 1006) (단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사 포함, 2026-11-29. M0 시점은 49 / 712). 브라우저 QA는 I2에서 실행했다 (아래 `M1 페르소나 설정`). `make typecheck`, `make lint`, `make db-drift`도 통과. E2E와 eval은 아직 없다. 브라우저 QA는 M0 보강에서는 재실행하지 않았고(UI 변경 없음), M1 PR1에서 실행했다 (`QA passed`).
+> M1 I3(캐릭터 CRUD + 버전 발행 + 편집기) 기준 실제 구성이다. vitest 결과: **88 파일 / 2337 테스트 통과** (2회차 검증, typecheck·lint·`make db-drift`·web build도 통과, 2026-11-29). 이전 기준: I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3에서 실행했고(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
 
 ## 테스트 종류와 도구
 
@@ -58,6 +58,32 @@ I2에서 새로 생긴 파일이다 (새 파일 7개, 기존 64개 → 71개).
 기존 테스트도 갱신했다: `packages/shared/test/settings.test.ts`(에러 코드 목록), `packages/db/test/migration-files.test.ts`(마이그레이션 4개, `0003` 정적 검사), `packages/db/test/integration/{migrations,cli,constraints}.int.test.ts`(3→4개, 인덱스 정의, CHECK 23514), `apps/web/test/{client.test.ts,app.test.tsx,support.tsx}`(`/settings`가 `GET /api/personas`를 호출하므로 스텁, `/api/health` 호출 없음 단언).
 
 **`<dialog>` 폴리필 (`apps/web/test/dialog-polyfill.ts`)**: jsdom은 `HTMLDialogElement.showModal()`/`close()`를 구현하지 않는다. `apps/web/test/setup.ts`가 `installDialogPolyfill()`을 호출해, 이 두 메서드가 없을 때만 `open` 속성 토글과 `close` 이벤트를 흉내 낸다. 포커스 트랩, `::backdrop`, Esc(`cancel`) 처리는 흉내 내지 않으므로 `cancel`은 테스트가 직접 일으킨다 (실제 대화상자의 포커스 동작은 브라우저 QA로 확인).
+
+### M1 I3에서 추가된 테스트 (2026-11-29)
+
+I3에서 새로 생긴 테스트 파일 17개이다 (71개 → 88개).
+
+| 위치 | 내용 |
+|---|---|
+| `packages/shared/test/characters.test.ts` | 캐릭터 zod 스키마: 한도(이름 80, 설명 20000, 텍스트 10000, post-history 5000, 목록 개수·항목), 공백 항목 거부와 path, NUL·단독 서러게이트, 알 수 없는 키, 발행 요청의 필수 필드(`baseVersionNo` 포함), 토큰 추정 요청의 허용 키 |
+| `packages/db/test/prompt-hash.test.ts` | `prompt_hash`가 결정적이고, 프롬프트에 영향을 주는 필드·`lang`이 바뀌면 달라지며 이름은 영향 없음 |
+| `packages/db/test/integration/character-repository.int.test.ts` | 생성의 원자성(실패 시 롤백), 발행(`base+1`, 이전 버전 불변, 409), 20개 병렬 발행 = 성공 1 + 409 19 + 500 없음, 발행 대 삭제 경쟁(404, 500 없음), `PATCH` 대 발행 병행, 삭제 후 `not_found`, 목록 정렬, `sessionCount`(삭제된 대화 제외). 발행 잠금 모드(`FOR NO KEY UPDATE`) 검증 테스트(자식 행 INSERT가 막히지 않음, 발행끼리는 직렬화)는 보강 중이다 ([기능 기록](features/2026-11-29-m1-character-crud.md)) |
+| `packages/adapters/test/tokenizer/*.test.ts` | 매니페스트 검증(저장소·리비전 형식), 휴리스틱 카운터, HF 토큰 카운터 로딩(없음/체크섬 불일치/잘못된 JSON), `createTokenEstimator`의 대체와 경고 1회, 다운로더(크기 상한·sha256·원자적 이름 변경·gated 건너뛰기·토큰 비출력). 합성 토크나이저 픽스처는 `test/fixtures/tokenizers/example__tiny/<rev>/` |
+| `packages/adapters/test/integration/tokenizer-parity.int.test.ts` | 캐시된 `Qwen/Qwen3-8B` 파일이 있을 때만 실행(없으면 건너뜀). Python `tokenizers`로 구한 정답 개수와 비교 (1회차 13/13 일치, 영어·한국어·이모지·코드·줄바꿈) |
+| `apps/api/test/characters.http.test.ts` | 가짜 저장소·추정기로 HTTP 계약 (`createApiFastifyAdapter` 사용), 413, 404/409 본문, `token-estimate` 라우트가 `:id`와 겹치지 않음 |
+| `apps/api/test/api-exception-log.test.ts` | 5xx 로그에 `{ errName, pgCode, constraint, 스택 프레임 }`만 남고 메시지·`cause`·쿼리 파라미터·여러 줄 메시지가 없음 (`internalErrorLog`) |
+| `apps/api/test/integration/characters.int.test.ts` | `createApp` + 컨테이너로 AC1~AC14 종단 확인, 20개 병렬 발행, 최악 본문 수용과 4 MiB 초과 413, 토큰 추정 한도 |
+| `apps/web/test/character-form-state.test.ts` | 폼 상태 순수 함수 (요청 변환, dirty 판정, 추정 페이로드) |
+| `apps/web/test/character-editor.test.tsx` | 편집기: 필드·레이블·글자 수 힌트, 서버 오류 매핑(`alternateGreetings.2` → 항목 3), 첫 오류 포커스, 목록 추가·삭제 포커스, 저장 중 `aria-disabled`/단일 요청, 409와 "최신 버전 불러오기", 404, 발행 후 `PATCH` 실패 재시도 |
+| `apps/web/test/character-detail.test.tsx` | 상세·삭제 대화상자(이름, 대화 수 문구 N=0/N>0), 삭제 후 홈과 플래시, 404 |
+| `apps/web/test/character-token-estimate.test.tsx` | 디바운스, 이전 요청 취소, 빈 입력은 요청 없음, 휴리스틱 표시, 초과 경고, 실패 문구 |
+| `apps/web/test/unsaved-changes.test.tsx` | 저장하지 않은 변경 이탈 대화상자(`나가기`/`계속 편집`), 저장 후 이동은 차단하지 않음 |
+
+기존 테스트도 갱신했다: `packages/shared/test/{enums,personas}.test.ts`, `packages/adapters/test/env.test.ts`(`TOKENIZER_CACHE_DIR`), `packages/core/test/ports.test-d.ts`(`TokenCounter`), `apps/api/test/{support.ts,personas.http.test.ts}`(`TOKENIZER_CACHE_DIR`은 존재하지 않는 예시 경로, 프로덕션과 같은 `createApiFastifyAdapter`), `apps/web/test/{home-page,routing,app,settings-personas}.test.tsx`와 `support.tsx`("API 호출 없음" 단언을 정확한 호출 단언으로 바꿈: `/`는 이제 `GET /api/characters`를 호출, `/characters/new`와 잘못된 id는 여전히 호출 없음), `packages/testing/test/{infra-config,web-styles-contract}.test.ts`.
+
+인프라 테스트 변경: 자격 증명 정규식을 `_` 구간 단위로 바꿔(예: `*_TOKEN`/`*_KEY`/`*_PASSWORD`는 계속 잡고 `TOKENIZER_CACHE_DIR`은 잡지 않음) 키 이름 일부로 오탐하지 않도록 했다 (완화가 아니라 정밀화). `TOKENIZER_CACHE_DIR` 기본값이 `env.ts`와 일치하는지, `make tokenizers`/`.PHONY`/`help`/`setup`의 `SKIP_TOKENIZERS`, `.cache/tokenizers`와 `/.vitest/`의 gitignore 여부를 검사한다. `web-styles-contract`는 `--destructive-text` 토큰의 라이트·다크 값과 대비를 검사한다.
+
+토크나이저 일치 테스트를 직접 돌리려면 먼저 `make tokenizers`로 캐시를 받는다 (`make test`는 캐시가 없으면 이 테스트만 건너뛴다).
 
 ### 정적 인프라 테스트 (M0 보강)
 
@@ -117,6 +143,23 @@ M1 PR1 QA에서 브라우저로 확인하지 못한 항목: OS 테마의 실시�
 7. **API 가드**: `curl`로 `Origin: http://evil.example` 헤더를 붙여 변경 요청을 보내면 403 `FORBIDDEN`이고 DB 변경이 없다. `Content-Type: text/plain` 본문은 415.
 
 I2 QA에서 브라우저로 확인하지 못한 항목: 삭제 대화상자의 "이 페르소나를 쓰는 대화 N개는 페르소나 없이 계속됩니다" 문구(N>0)는 대화(세션)가 아직 생성될 수 없어 실행하지 못했다 (I4 이후 확인). 3회차(LOW 수정 후) 브라우저 QA 회귀 확인 결과는 [기능 기록](features/2026-11-29-m1-mutation-guard-personas.md)에서 확인한다.
+
+### M1 캐릭터 편집기 (M1 I3, 재사용 가능)
+
+사전 조건: `make dev` (api + web + Postgres 기동, `make migrate && make seed` 완료). 정확한 토큰 수를 보려면 `make tokenizers`를 먼저 실행한다 (없으면 "(대략적인 추정)"). `http://127.0.0.1:5173/`.
+
+1. **홈 그리드**: 캐릭터가 없으면 빈 상태 "아직 캐릭터가 없습니다"와 "캐릭터 만들기" 링크. 있으면 카드(이름 링크, 설명 앞부분 또는 "설명이 없습니다.")가 375px에서 1열, 768px 이상에서 2열이고 가로 스크롤이 없다. API 오류 시 "캐릭터 목록을 불러오지 못했습니다."와 "다시 시도".
+2. **생성**: `/characters/new`에서 이름만 입력해 저장하면 상세로 이동해 "저장했습니다"가 한 번만 나온다 (새로고침·뒤로 가기에서 재생되지 않음). 이름을 비우면 필드 오류와 첫 오류 포커스. 언어 라디오는 한국어(기본)/English/日本語. "고급"은 접혀 있고 시스템 프롬프트·대화 기록 뒤 지시가 있다.
+3. **목록 필드**: "대체 인사 추가"/"예시 대화 추가", 항목 "대체 인사 N 삭제"(1부터), 추가 후 새 텍스트 영역 포커스, 삭제 후 다음→이전→추가 버튼 순 포커스, 최대(20/30)에서 추가 버튼 `aria-disabled`와 이유 문구. 공백만 있는 항목은 저장 시 해당 항목 오류.
+4. **토큰 추정**: 입력 후 300 ms 뒤 "예상 토큰 N / 3,000 (Qwen/Qwen3-8B 기준)". 대상 필드가 비면 요청 없이 0. 3,000 초과 시 `aria-live` polite 경고가 나오고 저장은 가능하다. 파일이 없으면 "(대략적인 추정)".
+5. **편집·저장**: 편집 화면에서 내용이 바뀔 때만 저장 버튼이 활성화된다. 저장 중 `aria-disabled`/`aria-busy`와 "저장 중…", 포커스 유지, 요청 1회. 이름만 바꾸면 `PATCH`만, 내용도 바꾸면 `POST versions` 후 필요 시 `PATCH`.
+6. **409 충돌**: 탭 두 개에서 같은 캐릭터를 편집해 한쪽을 저장한 뒤 다른 쪽을 저장하면 "다른 곳에서 이 캐릭터가 먼저 저장되었습니다. 입력한 내용은 그대로 있습니다."가 나오고 입력은 유지된다. "최신 버전 불러오기" → 확인 대화상자 → 최신 값으로 초기화.
+7. **저장하지 않은 변경 이탈**: 변경 후 링크 이동 시 "저장하지 않은 변경 사항" 대화상자 ("나가기"/"계속 편집"). 탭 닫기에는 브라우저 `beforeunload` 확인. 저장 뒤 이동은 차단하지 않는다.
+8. **삭제**: 상세에서 "캐릭터 삭제" → 대화상자(이름, 대화 수 문구) → 삭제하면 `/`로 이동해 "삭제했습니다" 상태, 포커스가 "캐릭터" 제목으로. 다른 탭의 오래된 상세·편집은 "캐릭터를 찾을 수 없습니다" + "홈으로 이동"(전역 404 아님), 저장 시 "이 캐릭터는 삭제되었습니다.".
+9. **접근성**: axe 위반 0 (라이트·다크), 오류 문구 대비 라이트 7.65:1 이상 / 다크 8.37:1 이상 (`--destructive-text`), 포커스 링, 키보드만으로 전체 흐름.
+10. **API 직접 확인(`curl`, `Origin` 필요)**: `POST /api/characters/<id>/versions`에 틀린 `baseVersionNo`는 409, 빈 PATCH 본문은 400, 4 MiB 초과 본문은 413.
+
+I3 QA에서 브라우저로 확인하지 못한 항목: 삭제 대화상자의 "대화 N개"(N>0)는 대화를 만들 수 없어 실행하지 못했다 (I4 이후 확인). 375px은 1회차에 iframe으로 확인했고 2회차 회귀는 500px까지만 부분 확인했다.
 
 ### 후보 (M1 이후)
 

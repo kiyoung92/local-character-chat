@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -53,6 +53,87 @@ describe('styles.css 계약', () => {
 
   it('@theme inline이 토큰을 var()로 연결한다', () => {
     expect(stripComments(stylesCss)).toMatch(/@theme inline\s*\{[\s\S]*--color-background:\s*var\(--background\)/);
+  });
+});
+
+// 블록 선택자(`:root`, `.dark`)의 본문 (중첩 블록이 없는 토큰 블록만 대상이다)
+function blockBody(css: string, selector: string): string {
+  const escaped = selector.replaceAll('.', '\\.');
+  const match = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^{}]*)\\}`).exec(stripComments(css));
+  if (match?.[1] === undefined) {
+    throw new Error(`${selector} block not found`);
+  }
+  return match[1];
+}
+
+function tokenHex(body: string, token: string): string {
+  const match = new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(body);
+  if (match?.[1] === undefined) {
+    throw new Error(`${token} 6-digit hex not found`);
+  }
+  return match[1];
+}
+
+// WCAG 2.x 상대 휘도와 대비
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255);
+  const [r = 0, g = 0, b = 0] = channels.map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(foreground: string, background: string): number {
+  const [light, dark] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+}
+
+function sourceFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      return sourceFiles(full);
+    }
+    return /\.(?:tsx?|css)$/.test(entry.name) ? [full] : [];
+  });
+}
+
+describe('오류 글자색 토큰 --destructive-text', () => {
+  const WCAG_AA_TEXT = 4.5;
+
+  it(':root와 .dark에 모두 정의되고 서로 다른 값이다 (다크에서 밝은 색)', () => {
+    const light = tokenHex(blockBody(stylesCss, ':root'), '--destructive-text');
+    const dark = tokenHex(blockBody(stylesCss, '.dark'), '--destructive-text');
+    expect(light.toLowerCase()).not.toBe(dark.toLowerCase());
+    expect(luminance(dark)).toBeGreaterThan(luminance(light));
+  });
+
+  it('@theme inline에서 --color-destructive-text: var(--destructive-text)로 연결된다 (text-destructive-text 유틸리티)', () => {
+    const theme = /@theme inline\s*\{([^{}]*)\}/.exec(stripComments(stylesCss))?.[1] ?? '';
+    expect(theme).toMatch(/--color-destructive-text:\s*var\(--destructive-text\)\s*;/);
+  });
+
+  it.each([
+    [':root', '--card'],
+    [':root', '--background'],
+    ['.dark', '--card'],
+    ['.dark', '--background'],
+  ])('%s의 --destructive-text는 같은 테마의 %s 위에서 WCAG AA 일반 글자 대비(4.5:1) 이상이다', (selector, surface) => {
+    const body = blockBody(stylesCss, selector);
+    expect(contrast(tokenHex(body, '--destructive-text'), tokenHex(body, surface))).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+  });
+
+  it('버튼 배경용 --destructive를 글자색으로 쓰는 `text-destructive` 유틸리티가 소스에 남아 있지 않다', () => {
+    const webSrc = path.resolve(import.meta.dirname, '..', '..', '..', 'apps', 'web', 'src');
+    const offenders = sourceFiles(webSrc).filter((file) => /(?<![\w-])(?:[\w-]+:)*text-destructive(?![\w-])/.test(readFileSync(file, 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+
+  it('대비 계산기 자체 검증: 흑백 21:1, 동일 색 1:1', () => {
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5);
+    expect(contrast('#777777', '#777777')).toBeCloseTo(1, 5);
+  });
+
+  it('대비 검사는 부족한 색을 실제로 잡는다 (다크 카드 위의 버튼 배경색 #c53030은 4.5:1 미만)', () => {
+    expect(contrast('#c53030', tokenHex(blockBody(stylesCss, '.dark'), '--card'))).toBeLessThan(WCAG_AA_TEXT);
   });
 });
 

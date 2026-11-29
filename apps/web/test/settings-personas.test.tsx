@@ -863,29 +863,46 @@ describe('삭제 (AC2.5)', () => {
     });
   });
 
-  it('삭제 요청 중에는 두 버튼이 비활성이고 Esc로 닫히지 않는다', async () => {
+  it('삭제 요청 중에는 두 버튼이 aria-disabled(disabled 아님)이고 반복 클릭과 Esc로 닫히지 않으며 포커스가 눌렀던 버튼에 남는다', async () => {
     const user = userEvent.setup();
     const pending = deferred<Response>();
-    stubPersonaApi([makePersona({ name: '삭제 예시' })], { intercept: (request) => (request.method === 'DELETE' ? pending.promise : undefined) });
+    const api = stubPersonaApi([makePersona({ name: '삭제 예시' })], { intercept: (request) => (request.method === 'DELETE' ? pending.promise : undefined) });
     await renderAppAt('/settings');
     await screen.findAllByRole('heading', { level: 4 });
     await user.click(screen.getByRole('button', { name: '삭제 예시 삭제' }));
     const dialog = screen.getByRole('dialog');
+    const confirm = asButton(within(dialog).getByRole('button', { name: '삭제' }));
+    const cancel = asButton(within(dialog).getByRole('button', { name: '취소' }));
 
-    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+    await user.click(confirm);
 
     await waitFor(() => {
-      expect(asButton(within(dialog).getByRole('button', { name: '삭제' })).disabled).toBe(true);
+      expect(confirm.getAttribute('aria-disabled')).toBe('true');
     });
-    expect(asButton(within(dialog).getByRole('button', { name: '취소' })).disabled).toBe(true);
+    expect(confirm.getAttribute('aria-busy')).toBe('true');
+    expect(confirm.disabled).toBe(false);
+    expect(cancel.getAttribute('aria-disabled')).toBe('true');
+    expect(cancel.hasAttribute('aria-busy')).toBe(false);
+    expect(cancel.disabled).toBe(false);
+    expect(document.activeElement).toBe(confirm);
+
+    // 반복 클릭(확인/취소)은 추가 요청이나 닫힘을 만들지 않는다
+    await user.click(cancel);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(document.activeElement).toBe(cancel);
+    await user.click(confirm);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(document.activeElement).toBe(confirm);
+    expect(api.mutations().filter((request) => request.method === 'DELETE')).toHaveLength(1);
     // 요청 중 Esc는 기본 동작(닫힘)만 막고 닫지 않는다
     expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false);
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBe(dialog);
 
     pending.resolve(new Response(null, { status: 204 }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
+    expect(api.mutations().filter((request) => request.method === 'DELETE')).toHaveLength(1);
   });
 
   it('서버 오류(500)면 대화상자가 열린 채 role=alert 문구를 보여주고 다시 시도할 수 있다', async () => {
@@ -902,7 +919,12 @@ describe('삭제 (AC2.5)', () => {
 
     const alert = await within(screen.getByRole('dialog')).findByRole('alert');
     expect(alert.textContent).toBe('삭제하지 못했습니다. 잠시 후 다시 시도하세요.');
-    expect(asButton(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' })).disabled).toBe(false);
+    const retry = asButton(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }));
+    // 오류가 보인 뒤에도 눌렀던 버튼이 포커스를 유지하고, 요청이 끝났으므로 aria-disabled/aria-busy는 사라진다
+    expect(document.activeElement).toBe(retry);
+    expect(retry.hasAttribute('aria-disabled')).toBe(false);
+    expect(retry.getAttribute('aria-busy')).toBe('false');
+    expect(retry.disabled).toBe(false);
 
     failing = false;
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }));
@@ -925,9 +947,12 @@ describe('삭제 (AC2.5)', () => {
     await user.click(screen.getByRole('button', { name: '삭제 예시 삭제' }));
     const dialog = screen.getByRole('dialog', { name: '페르소나 삭제' });
     await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+    const confirm = asButton(within(dialog).getByRole('button', { name: '삭제' }));
     await waitFor(() => {
-      expect(asButton(within(dialog).getByRole('button', { name: '삭제' })).disabled).toBe(true);
+      expect(confirm.getAttribute('aria-disabled')).toBe('true');
     });
+    expect(confirm.disabled).toBe(false);
+    expect(document.activeElement).toBe(confirm);
 
     // 강제 닫기를 흉내 낸다: polyfill의 close()는 open을 지우고 close 이벤트를 보낸다
     expect(dialog instanceof HTMLDialogElement).toBe(true);
@@ -943,7 +968,8 @@ describe('삭제 (AC2.5)', () => {
     });
     expect(screen.getByRole('dialog', { name: '페르소나 삭제' })).toBe(dialog);
     expect(within(dialog).getByText('‘삭제 예시’ 페르소나를 삭제할까요?')).toBeTruthy();
-    expect(asButton(within(dialog).getByRole('button', { name: '삭제' })).disabled).toBe(true);
+    expect(asButton(within(dialog).getByRole('button', { name: '삭제' })).getAttribute('aria-disabled')).toBe('true');
+    expect(asButton(within(dialog).getByRole('button', { name: '삭제' })).disabled).toBe(false);
     expect(api.mutations().filter((request) => request.method === 'DELETE')).toHaveLength(1);
 
     // 요청이 실패하면 열린 대화상자 안에 오류가 보인다
@@ -951,7 +977,11 @@ describe('삭제 (AC2.5)', () => {
     const alert = await within(dialog).findByRole('alert');
     expect(alert.textContent).toBe('삭제하지 못했습니다. 잠시 후 다시 시도하세요.');
     expect(dialog.hasAttribute('open')).toBe(true);
-    expect(asButton(within(dialog).getByRole('button', { name: '취소' })).disabled).toBe(false);
+    const cancelAfterError = asButton(within(dialog).getByRole('button', { name: '취소' }));
+    expect(cancelAfterError.disabled).toBe(false);
+    expect(cancelAfterError.hasAttribute('aria-disabled')).toBe(false);
+    // 강제 닫기 뒤 다시 열 때 초기 포커스("취소")를 두는 동작은 그대로이고, 오류 alert이 렌더되어도 포커스는 옮겨지지 않는다
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '취소' }));
 
     // 취소는 정상 동작하고 포커스가 처음 연 트리거로 돌아간다
     await user.click(within(dialog).getByRole('button', { name: '취소' }));

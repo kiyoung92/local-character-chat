@@ -39,7 +39,7 @@
 | ⑦ | user | 최신 메시지 | |
 
 - 토큰 예산 (16k): ① ≤3000, ② ≤700, ③ ≤1500, ⑤ ≤1500, 출력 예약 1000, ④ 나머지. 프로필별 비율 설정.
-- 토큰 계산: `@huggingface/transformers` 토크나이저, 응답 `prompt_eval_count`로 보정. `cached_tokens_est` 기록.
+- 토큰 계산: `@huggingface/tokenizers` 0.2.0 (M1 I3에서 `@huggingface/transformers` 대신 채택, [ADR-029](../DECISIONS.md)). 파일은 `make tokenizers`로 고정 리비전을 받아 로컬에서만 읽고, 없으면 휴리스틱으로 대체한다. 응답 `prompt_eval_count`로 보정. `cached_tokens_est` 기록. 캐릭터 편집기의 추정은 슬롯 ①(시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화)만 세며 플랫폼 규칙·채팅 템플릿은 I5 컨텍스트 빌더에서 추가한다.
 - 절단 규칙: ④ 초과 시 오래된 턴부터 제거하되 `summary_watermark` 이후 턴은 제거 금지. 그래도 초과면 ⑤ 축소 + `memory.summarize.urgent.v1` 발행.
 - 매크로 치환: `{{char}}`, `{{user}}`, `{{original}}`.
 - 매 턴 프롬프트 스냅샷은 `llm_calls.prompt_snapshot`에 기록되어 디버그 패널에서 확인한다.

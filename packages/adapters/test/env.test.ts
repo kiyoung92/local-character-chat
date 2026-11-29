@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { buildAllowedHosts, formatEnvIssues, isLoopbackHost, parseServerEnv } from '../src/index.js';
+import { buildAllowedHosts, DEFAULT_TOKENIZER_CACHE_DIR, formatEnvIssues, isLoopbackHost, parseServerEnv, parseTokenizerEnv } from '../src/index.js';
 import type { EnvError, RawEnv, ServerEnv } from '../src/index.js';
 
 const ROOT = '/work/space';
@@ -46,6 +46,7 @@ describe('parseServerEnv: 기본값', () => {
       blobRoot: path.resolve(ROOT, './data'),
       modelsConfigPath: path.resolve(ROOT, './config/models.yaml'),
       topicsConfigPath: path.resolve(ROOT, './config/topics.yaml'),
+      tokenizerCacheDir: path.resolve(ROOT, './.cache/tokenizers'),
       healthTimeoutMs: 2000,
     });
   });
@@ -353,5 +354,63 @@ describe('formatEnvIssues', () => {
         { variable: 'DATABASE_URL', message: 'is required' },
       ]),
     ).toBe('invalid environment: API_PORT must be in 1-65535; DATABASE_URL is required');
+  });
+});
+
+describe('TOKENIZER_CACHE_DIR (T7)', () => {
+  it('기본값은 ./.cache/tokenizers이고 워크스페이스 루트 기준 절대 경로로 해석한다', () => {
+    expect(DEFAULT_TOKENIZER_CACHE_DIR).toBe('./.cache/tokenizers');
+    expect(parseOk(VALID).tokenizerCacheDir).toBe(path.resolve(ROOT, '.cache', 'tokenizers'));
+  });
+
+  it('빈 문자열과 공백은 미설정으로 보고 기본값을 쓴다', () => {
+    expect(parseOk({ ...VALID, TOKENIZER_CACHE_DIR: '' }).tokenizerCacheDir).toBe('/work/space/.cache/tokenizers');
+    expect(parseOk({ ...VALID, TOKENIZER_CACHE_DIR: '   ' }).tokenizerCacheDir).toBe('/work/space/.cache/tokenizers');
+  });
+
+  it('상대 경로는 루트 기준으로, 절대 경로는 그대로 해석한다', () => {
+    expect(parseOk({ ...VALID, TOKENIZER_CACHE_DIR: 'var/tokenizers' }).tokenizerCacheDir).toBe('/work/space/var/tokenizers');
+    expect(parseOk({ ...VALID, TOKENIZER_CACHE_DIR: '../shared-cache' }).tokenizerCacheDir).toBe('/work/shared-cache');
+    expect(parseOk({ ...VALID, TOKENIZER_CACHE_DIR: '/example/tokenizers' }).tokenizerCacheDir).toBe('/example/tokenizers');
+  });
+
+  it('HF_TOKEN은 ServerEnv에 들어가지 않는다 (서버 설정/로그로 새지 않음)', () => {
+    const env = parseOk({ ...VALID, HF_TOKEN: 'example-hf-token' });
+
+    expect(JSON.stringify(env)).not.toContain('example-hf-token');
+    expect(Object.keys(env)).not.toContain('hfToken');
+  });
+});
+
+describe('parseTokenizerEnv (make tokenizers CLI 전용)', () => {
+  it('DATABASE_URL 없이도 기본값으로 해석한다', () => {
+    const result = parseTokenizerEnv({}, ROOT);
+
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        workspaceRoot: ROOT,
+        modelsConfigPath: path.resolve(ROOT, 'config', 'models.yaml'),
+        tokenizerCacheDir: path.resolve(ROOT, '.cache', 'tokenizers'),
+        hfToken: undefined,
+      },
+    });
+  });
+
+  it('TOKENIZER_CACHE_DIR, MODELS_CONFIG_PATH를 재정의하고 HF_TOKEN은 앞뒤 공백을 제거한다', () => {
+    const result = parseTokenizerEnv(
+      { TOKENIZER_CACHE_DIR: 'custom/cache', MODELS_CONFIG_PATH: '/example/models.yaml', HF_TOKEN: '  example-hf-token \n' },
+      ROOT,
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { tokenizerCacheDir: '/work/space/custom/cache', modelsConfigPath: '/example/models.yaml', hfToken: 'example-hf-token' },
+    });
+  });
+
+  it('빈 HF_TOKEN은 없는 것으로 본다', () => {
+    expect(parseTokenizerEnv({ HF_TOKEN: '' }, ROOT)).toMatchObject({ ok: true, value: { hfToken: undefined } });
+    expect(parseTokenizerEnv({ HF_TOKEN: '   ' }, ROOT)).toMatchObject({ ok: true, value: { hfToken: undefined } });
   });
 });

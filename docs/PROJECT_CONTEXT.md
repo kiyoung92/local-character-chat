@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1 이후 기능(채팅, 기억, 이벤트 소비 등)은 아직 설계 단계다.
+> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1은 I1(웹 UI 기반)·I2(변경 요청 가드 + 페르소나)가 병합되었고 I3(캐릭터 CRUD)는 검증 완료·PR 게시 대기다. 채팅, 기억, 이벤트 소비 등 나머지는 아직 설계 단계다.
 
 ## 새 세션 시작 가이드
 
@@ -25,6 +25,8 @@
    - [요구사항](REQUIREMENTS.md)
 
 활성 기능 기록:
+- [M1 캐릭터 CRUD + 버전 발행 + 편집기](features/2026-11-29-m1-character-crud.md) (I3, 검증 완료·PR 게시 대기)
+- [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md) (I2, 병합됨), [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md) (I1, 병합됨)
 - [M0 기반](features/2026-11-29-m0-foundation.md) (완료)
 - [M0 보강](features/2026-11-29-m0-hardening.md) (완료)
 - [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md) (완료). 다음은 M1 ([프로젝트 현황](PROJECT_STATUS.md)).
@@ -67,7 +69,7 @@ M0에서 실제로 해석(resolve)된 버전이다. 의존성 버전은 모두 �
 | 개발 도구 | concurrently 10.0.7, lefthook 2.2.4 (pre-commit) |
 | 이미지 생성 | Python 3.12.13 + mflux 0.24.0 (`tools/image-gen/uv.lock`, `uv sync --locked`). 생성 기능 자체는 M5.5 |
 | 이미지 저장 (M5.5) | 로컬 파일시스템 `data/blobs` (sha256 내용 주소) + DB 메타데이터. 변환은 sharp |
-| 토크나이저 (M1+) | `@huggingface/transformers` |
+| 토크나이저 (M1 I3부터) | `@huggingface/tokenizers` 0.2.0 (`packages/adapters`, 순수 JS). `@huggingface/transformers`는 쓰지 않는다 ([ADR-029](DECISIONS.md)). 토크나이저 파일은 `make tokenizers`로 `TOKENIZER_CACHE_DIR`에 내려받고(기본 `Qwen/Qwen3-8B`, 고정 리비전 + sha256), 런타임에는 네트워크를 쓰지 않는다. 파일이 없으면 휴리스틱 추정으로 대체 |
 
 pnpm 11 설정 (`pnpm-workspace.yaml`):
 - `allowBuilds` 허용 목록: `@confluentinc/kafka-javascript`, `@swc/core`, `esbuild`만 `true`. `lefthook`, `cpu-features`, `ssh2`, `protobufjs`는 명시적으로 `false` (빌드 스크립트 차단). lefthook 훅 설치는 `make setup`이 명시적으로 `pnpm exec lefthook install` 실행.
@@ -95,7 +97,7 @@ pnpm 11 설정 (`pnpm-workspace.yaml`):
 | 용도 | 명령어 | 검증 여부 |
 |---|---|---|
 | 사전 요건 확인 | `make check-prereqs` (node 24, pnpm 11, docker compose v2, uv, ollama) | 이번 기록에서 실행 결과 미확인 |
-| 설치/초기화 | `make setup` (pnpm install --frozen-lockfile, `.env` 생성(없을 때만), `qwen3:8b`·`bge-m3` pull(없을 때만), `uv sync --locked --project tools/image-gen`, `pnpm build`, lefthook 설치). `SKIP_IMAGE_GEN=1`이면 image-gen venv 생략 | 이번 기록에서 실행 결과 미확인 (의존성·uv.lock은 존재) |
+| 설치/초기화 | `make setup` (pnpm install --frozen-lockfile, `.env` 생성(없을 때만), `qwen3:8b`·`bge-m3` pull(없을 때만), `uv sync --locked --project tools/image-gen`, `pnpm build`, `make tokenizers`(`SKIP_TOKENIZERS=1`이면 생략), lefthook 설치). `SKIP_IMAGE_GEN=1`이면 image-gen venv 생략 | 이번 기록에서 실행 결과 미확인 (의존성·uv.lock은 존재) |
 | 인프라 기동 | `make up` (postgres, kafka를 `docker compose up -d --wait`. kafka-ui는 띄우지 않음) | 검증됨 |
 | kafka-ui 기동 | `make kafka-ui` (`--profile tools`, 인증 없는 읽기 전용 UI `http://127.0.0.1:18080`. 사용 후 `make down`으로 중지) | Makefile·compose 확인, 통합 테스트 `infra-config.int.test.ts` |
 | 인프라 중지 | `make down` (`docker compose --profile tools down`, 볼륨 유지, `-v` 사용 안 함) | Makefile 확인 |
@@ -104,10 +106,11 @@ pnpm 11 설정 (`pnpm-workspace.yaml`):
 | 마이그레이션 | `make migrate` (`@lcc/db` migrate CLI, 멱등) | 통합 테스트로 검증 (`migrations.int.test.ts`) |
 | 시드 | `make seed` (`local` 사용자 1행, 멱등) | 통합 테스트로 검증 (`seed.int.test.ts`) |
 | 토픽 생성 | `make topics` (`config/topics.yaml` 기준 28개, 멱등) | 검증됨 |
+| 토크나이저 다운로드 | `make tokenizers` (빌드 후 `pnpm --filter @lcc/adapters run tokenizers`, 기본 chat 프로필의 토크나이저를 `TOKENIZER_CACHE_DIR`에 받음. 매니페스트 전체는 `pnpm --filter @lcc/adapters run tokenizers --all`). `make setup`이 `pnpm build` 뒤에 실행하며 `SKIP_TOKENIZERS=1`이면 건너뜀 | 구현 중 실제 다운로드로 매니페스트 sha256을 확정했고, 로드 결과가 Python `tokenizers`와 13/13 일치함을 I3 검증에서 확인. 다운로더는 단위 테스트(가짜 fetch)로 검증 |
 | 개발 서버 | `make dev` (up → build → tsc watch + api + worker + web). api `http://127.0.0.1:3000`, web `http://127.0.0.1:5173` | 검증됨 |
 | 타입체크 | `make typecheck` (`pnpm typecheck`: `tsc -b` + 패키지별 typecheck + 루트 tsconfig) | 통과 |
 | 린트 | `make lint` (`eslint . --max-warnings 0`) | 통과 |
-| 전체 테스트 | `make test` (typecheck → lint → `vitest run`) | 통과: 58 파일 / 1141 테스트 (GitHub 협업 설정 후, 2026-11-29) |
+| 전체 테스트 | `make test` (typecheck → lint → `vitest run`). 네트워크·토크나이저 캐시 불필요 | 통과: 88 파일 / 2337 테스트 (M1 I3 2회차, 2026-11-29) |
 | 단위 테스트만 | `make test-unit` (`vitest run --exclude "**/*.int.test.ts"`) | 검증됨 |
 | E2E | `make e2e` (M1 이후 Playwright 예정, 현재 안내 메시지만 출력하고 종료 코드 0) | 검증됨 (플레이스홀더) |
 | 이미지 수동 테스트 | `make image-test PROMPT="..."` (mflux 서브프로세스. 최초 실행 시 모델 약 17GB 다운로드, 약 8GB RAM) | 단위 테스트만 검증, 실제 생성은 수동·선택 |
@@ -134,13 +137,13 @@ local-character-chat/
 
 | 위치 (패키지) | 역할 |
 |---|---|
-| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
+| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, `/api/personas`(I2), `/api/characters`(I3, `src/characters`, `src/tokenizer`), 4 MiB 본문 한도(`createApiFastifyAdapter`), 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
 | `apps/worker` (`@lcc/worker`) | NestJS standalone context. 부팅 연결 점검, 하트비트, 시그널 종료. CLI: `create-topics`, `image-test`. consumer/OutboxRelay는 M3 |
-| `apps/web` (`@lcc/web`) | React + Vite. `src/app`(앱 셸), `src/routes`(코드 기반 라우트 트리, `id-params.ts`의 UUID 검증 파라미터), `src/router.ts`(`createAppRouter`), `src/components/ui`(shadcn 방식 `button`, `card`)와 `src/components`(`EmptyState`, `PlaceholderPage`), `src/lib`(`cn`), `src/features`(`home`, `characters`, `sessions`, `settings`, `not-found`, `status`), 테마(`src/theme`), API 클라이언트(`src/api`), 스타일(`src/styles.css`: Tailwind 토큰) |
+| `apps/web` (`@lcc/web`) | React + Vite. `src/app`(앱 셸), `src/routes`(코드 기반 라우트 트리, `id-params.ts`의 UUID 검증 파라미터), `src/router.ts`(`createAppRouter`), `src/components/ui`(shadcn 방식 `button`, `card`)와 `src/components`(`EmptyState`, `PlaceholderPage`), `src/lib`(`cn`), `src/features`(`home`(캐릭터 그리드), `characters`(편집기·상세·삭제, M1 I3), `sessions`, `settings`(페르소나), `not-found`, `status`), 테마(`src/theme`), API 클라이언트(`src/api`), 스타일(`src/styles.css`: Tailwind 토큰) |
 | `packages/shared` (`@lcc/shared`) | 순수 zod: 브랜드 ID, enum 배열, `Result`, 이벤트 envelope, health/ApiError DTO, 설정, models/topics yaml 스키마 |
 | `packages/core` (`@lcc/core`) | 포트(인터페이스) 18개. 구현 없음. `@lcc/shared`만 의존 |
-| `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI |
-| `packages/adapters` (`@lcc/adapters`) | env 스키마·`.env` 로더·YAML 로더, Ollama HTTP 클라이언트, Kafka 팩토리·`ensureTopics`, root logger, `withTimeout` |
+| `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI, 저장소(`src/repositories`: 페르소나, 캐릭터, `prompt-hash`) |
+| `packages/adapters` (`@lcc/adapters`) | env 스키마·`.env` 로더·YAML 로더, Ollama HTTP 클라이언트, Kafka 팩토리·`ensureTopics`, root logger, `withTimeout`, **토크나이저**(`src/tokenizer/*`: 매니페스트, HF 토큰 카운터, 휴리스틱, 추정기, 다운로더)와 CLI `src/cli/fetch-tokenizers.ts` (M1 I3) |
 | `packages/testing` (`@lcc/testing`) | `FakeLlmProvider`, `OllamaStub`, 컨테이너 헬퍼(`containers.ts`), 프로세스 헬퍼 |
 | `config/` | `models.yaml`(모델 레지스트리), `topics.yaml`(7개 토픽 정의, 확장 시 28개) |
 | `packages/db/migrations/` | `0000_extensions.sql`, `0001_init.sql`, `meta/` (drizzle-kit 생성물, 커밋 대상, ESLint 제외) |
@@ -189,12 +192,16 @@ local-character-chat/
 | `HEALTH_TIMEOUT_MS` | health 프로브별 타임아웃 ms (100~10000, 기본 2000) |
 | `PROMPT` | `make image-test` 전용. 환경 변수로만 전달 (비어 있지 않음, 2000자 이하, NUL 불가) |
 | `SKIP_IMAGE_GEN` | `make setup`에서 `1`이면 image-gen venv 생략 |
+| `TOKENIZER_CACHE_DIR` | 토크나이저 파일 디렉터리 (기본 `./.cache/tokenizers`, 워크스페이스 루트 기준, gitignore). `make tokenizers`가 채우고 api가 부팅 시 읽는다. 없으면 휴리스틱 추정 |
+| `HF_TOKEN` | (선택) 접근 승인이 필요한 gated 토크나이저를 받을 때만. 기본 모델에는 불필요. `ServerEnv`에 들어가지 않고 `.env.example`에는 주석 예시만 있다 |
+| `SKIP_TOKENIZERS` | `make setup`에서 `1`이면 토크나이저 다운로드 생략 (앱은 읽지 않음) |
 | `OLLAMA_FLASH_ATTENTION` / `OLLAMA_KV_CACHE_TYPE` / `OLLAMA_NUM_PARALLEL` / `OLLAMA_MAX_LOADED_MODELS` / `OLLAMA_KEEP_ALIVE` | Ollama 서버 권장 설정. 이 앱은 읽지 않으며 `.env.example`에는 주석으로만 있다. Ollama를 실행하는 셸/launchctl에 설정 |
 
 ## 외부 연동 서비스
 
 | 서비스 | 경계 |
 |---|---|
+| Hugging Face Hub (설치 시점만) | `make tokenizers`가 고정 호스트의 고정 리비전 URL에서 `tokenizer.json`/`tokenizer_config.json`을 내려받는다 (타임아웃 60초, sha256·크기 검증). **앱 런타임은 호출하지 않는다** ([ADR-029](DECISIONS.md)) |
 | Ollama (`:11434`, 호스트) | M0: `/api/version`, `/api/tags`(health 프로브). M1: `/api/chat`, `/api/embed`. LlmProvider/EmbeddingProvider 포트 뒤 |
 | Postgres (`:15432`, Docker) | 메타·메시지·벡터·outbox·트레이스 |
 | Kafka (`:19092`, Docker) | 도메인 이벤트. outbox를 통해서만 발행 (M3). M0: health 프로브, 토픽 생성 |
@@ -218,5 +225,6 @@ local-character-chat/
 | DLQ | Dead Letter Queue |
 | 로어북 | 키워드/의미 유사도로 트리거되는 세계관 항목 |
 | Card V2/V3 | 캐릭터 카드 교환 포맷 |
+| 슬롯 ① | 프롬프트 블록 ①(플랫폼 규칙 + 캐릭터 정의). I3의 토큰 추정은 시스템 프롬프트·설명·성격·시나리오·예시 대화만 센다 |
 | 브랜드 ID | `z.uuid().brand<...>()`로 만든 타입 구분 ID (`SessionId`, `MessageId` 등) |
 | 포트 | `@lcc/core`의 인터페이스. 구현은 `@lcc/adapters` 또는 `@lcc/testing`(Fake) |

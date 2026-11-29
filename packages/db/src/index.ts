@@ -7,6 +7,18 @@ export {
 export type { Database, DbClient, DbClientOptions, DbSchema } from './client.js';
 export { MIGRATIONS_FOLDER, runMigrations } from './migrate.js';
 export { LOCAL_USER_DISPLAY_NAME, seedLocalUser } from './seed.js';
+export { createCharacterRepository } from './repositories/characters.js';
+export type {
+  CharacterNotFound,
+  CharacterPublishError,
+  CharacterRecord,
+  CharacterRepository,
+  CharacterSummaryRecord,
+  CharacterVersionConflict,
+  CharacterVersionRecord,
+  CreateCharacterData,
+} from './repositories/characters.js';
+export { computePromptHash, PROMPT_HASH_VERSION } from './repositories/prompt-hash.js';
 export { createPersonaRepository } from './repositories/personas.js';
 export type {
   CreatePersonaData,

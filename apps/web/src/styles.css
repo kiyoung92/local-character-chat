@@ -24,6 +24,8 @@
   /* 흰 글자 대비 약 8.6:1 */
   --destructive: #8f1717;
   --destructive-foreground: #ffffff;
+  /* 오류 문구 글자색 (카드 #ffffff 대비 약 9.1:1, 배경 #f6f7f9 대비 약 8.5:1) */
+  --destructive-text: #8f1717;
   --border: #d3d6dd;
   --input: #d3d6dd;
   --ring: #1d4ed8;
@@ -59,6 +61,9 @@
   /* 흰 글자 대비 약 5.0:1 */
   --destructive: #c53030;
   --destructive-foreground: #ffffff;
+  /* 오류 문구 글자색. --destructive는 버튼 배경용이라 어두운 카드 위 글자로 쓰면 대비가 부족하다.
+     카드 #1b1d23 대비 약 8.8:1, 배경 #121317 대비 약 9.7:1 */
+  --destructive-text: #ffa3a3;
   --border: #363a46;
   --input: #363a46;
   --ring: #8ab4ff;
@@ -91,6 +96,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-text: var(--destructive-text);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

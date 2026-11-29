@@ -44,3 +44,34 @@ export function fieldErrorsFromApi<Field extends string>(fields: readonly Field[
   const details = (error.apiError.error.details ?? []).filter(({ path }) => isField(fields, path.split('.')[0] ?? ''));
   return details.length === 0 ? undefined : collect(fields, details);
 }
+
+// --- 전체 경로 기준 오류 (목록 항목처럼 경로 깊이가 있는 폼용) ---
+
+// 키는 '.'으로 이은 전체 경로다 (예: 'name', 'alternateGreetings', 'alternateGreetings.2', 루트는 '').
+// 경로마다 첫 메시지만 쓴다. 경로를 필드에 대응시키는 일은 호출하는 폼이 맡는다.
+export type PathErrors = ReadonlyMap<string, string>;
+
+function collectPaths(entries: readonly PathMessage[]): PathErrors {
+  const result = new Map<string, string>();
+  for (const { path, message } of entries) {
+    if (!result.has(path)) {
+      result.set(path, message);
+    }
+  }
+  return result;
+}
+
+export function pathErrorsFromZod(error: z.ZodError): PathErrors {
+  return collectPaths(
+    error.issues.map((issue) => ({ path: issue.path.map((segment) => String(segment)).join('.'), message: issue.message })),
+  );
+}
+
+// 서버 VALIDATION_FAILED의 details를 경로별로 돌려준다. 검증 오류가 아니거나 details가 없으면 undefined.
+export function pathErrorsFromApi(error: unknown): PathErrors | undefined {
+  if (!(error instanceof ApiClientError) || error.apiError?.error.code !== API_ERROR_CODES.VALIDATION_FAILED) {
+    return undefined;
+  }
+  const details = error.apiError.error.details ?? [];
+  return details.length === 0 ? undefined : collectPaths(details);
+}

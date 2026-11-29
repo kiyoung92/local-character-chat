@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. ADR-011~012는 같은 날 사용자가 확정한 설계 §22/§23, ADR-013~015는 M0 구현 중, ADR-016~019는 M0 보강에서 내린 결정이다.
+ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. ADR-011~012는 같은 날 사용자가 확정한 설계 §22/§23, ADR-013~015는 M0 구현 중, ADR-016~019는 M0 보강에서 내린 결정이다. ADR-024~026은 M1 I2, ADR-027~030은 M1 I3에서 내린 결정이다.
 
 ## ADR-001: 백엔드는 Python 대신 NestJS
 
@@ -119,6 +119,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
   - **shadcn/ui는 Radix 없이 손으로 vendoring**: `Button`(`asChild` 없음), `Card`, `EmptyState`, `PlaceholderPage`를 `apps/web/src/components`에 직접 옮겨 엄격 TS 규칙(`as` 금지, 억제 주석 금지)에 맞게 수정했다. `@radix-ui/*`, shadcn CLI, `lucide-react`, `tw-animate-css`는 도입하지 않았다. Radix가 필요한 컴포넌트(대화상자 등)가 생기면 그때 다시 결정한다.
   - **TanStack Router는 코드 기반 라우팅**: 파일 기반 라우팅의 생성 파일 `routeTree.gen.ts`는 `eslint-disable`/`ts-nocheck`를 포함해 타입 안정성 정책(완화 금지)과 충돌하고, 라우터 Vite 플러그인은 자체 완결형 `vite.config` 테스트(`web-vite-config.test.ts`의 scratch `resolveConfig`, `infra-config.test.ts`의 정규식 검사)를 깨뜨린다. 따라서 `createRootRouteWithContext` + `addChildren`로 라우트 트리를 직접 구성한다.
   - 신규 의존성(모두 정확한 버전 고정): `@tanstack/react-router` 1.170.46, `class-variance-authority` 0.7.1, `clsx` 2.1.1, `tailwind-merge` 3.7.1, `tailwindcss` 4.3.5, `@tailwindcss/vite` 4.3.5.
+- 갱신 (2026-11-29, M1 I3 [기록](features/2026-11-29-m1-character-crud.md)): 폼은 I2(페르소나)에 이어 I3(캐릭터 편집기)도 **손으로 만든 폼**(zod 공유 스키마 + `lib/field-errors.ts`)으로 구현했다. `react-hook-form`은 도입하지 않았다 (새 의존성 없음). 목록 필드(대체 인사, 예시 대화)의 항목 추가·삭제와 포커스 관리, 서버 오류의 전체 경로 매핑이 필요했지만 직접 구현으로 충분했다. 도입 여부는 폼이 더 복잡해지는 PR에서 다시 결정한다.
 
 ## ADR-012: 테마는 시스템 기본 + 토글, `.dark` 클래스
 
@@ -282,3 +283,56 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 검토한 대안: 하드 삭제(원래 계획, D11과 불일치), 옵션 A(소유자 승인 시 옵션 B와 비교해 B 선택. 인덱스 `personas_owner_default_uq`를 바꾸는 방식).
 - 선택 이유: 옵션 B는 기존 인덱스를 유지하고 컬럼·인덱스·CHECK만 추가해 마이그레이션이 단순하며, CHECK가 "삭제된 기본 페르소나"를 DB 수준에서 막는다. 세션 연결 해제는 같은 트랜잭션에서 앱이 수행해 동작이 명시적이다.
 - 영향: `0001` 재생성 정책이 끝난다 ([ADR-019](#adr-019-사전-릴리스-동안-0001_init은-재생성한다) 대체됨). 로컬 롤백은 수동이며 되돌리면 soft delete된 페르소나가 비기본으로 되살아난다 ([데이터 모델](DATA_MODEL.md)). 물리 삭제는 M7 Purger가 담당한다. I4는 위 `FOR SHARE` 요구와 경쟁 테스트를 구현해야 한다. [기능 기록](features/2026-11-29-m1-mutation-guard-personas.md).
+
+## ADR-027: 캐릭터 버전 발행 (기준 버전 확인, 잠금, 원자적 생성, 이름은 버전 밖)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: [D7](REQUIREMENTS.md#m1-동작-결정)은 저장할 때마다 새 불변 버전을 발행하고 기준 `version_no` 불일치 시 409로 하라고 정했다. 동시에 같은 캐릭터를 발행하는 요청, 발행과 삭제의 경쟁, 생성 중 실패가 500이나 불완전한 데이터로 이어지면 안 된다. `character_versions`는 0002 트리거 때문에 UPDATE/단독 DELETE가 불가능하다.
+- 결정:
+  1. **생성은 한 트랜잭션**: `characters` INSERT → 버전 1 INSERT → `characters.current_version_id` UPDATE. 하나라도 실패하면 모두 롤백한다.
+  2. **발행**(`READ COMMITTED`, 두 문장): (1) `SELECT id, current_version_id FROM characters WHERE id AND owner AND deleted_at IS NULL FOR NO KEY UPDATE`(단일 테이블, 조인 없음)로 행을 잠가 같은 캐릭터의 발행을 직렬화하고 0행이면 `not_found`. (2) 별도 문장으로 현재 버전의 `version_no`를 읽는다 (새 스냅샷이라 잠금 대기 중 커밋된 버전이 보인다). `version_no`가 `baseVersionNo`와 다르면 `version_conflict`(409, INSERT 없음), 같으면 `baseVersionNo + 1` 버전을 INSERT하고 `current_version_id`와 `updated_at`을 갱신한다. `version_no` 유니크 위반(23505, `character_versions_character_version_no_uq`)은 방어적으로 409로 바꾼다. 활성 캐릭터의 `current_version_id`가 `NULL`이면 불변식 위반으로 500이다.
+  3. **잠금 모드는 `FOR NO KEY UPDATE`**: 발행의 `UPDATE`가 키 열을 바꾸지 않으므로 `FOR UPDATE`까지는 필요 없다. `NO KEY UPDATE`는 발행끼리는 직렬화하면서, 자식 행(대화, 버전) INSERT의 FK 검사가 잡는 `FOR KEY SHARE`를 막지 않는다 (DB 리뷰 LOW 반영).
+  4. **조인한 `FOR UPDATE`를 쓰지 않는 이유**: `character_versions`를 조인한 채 행을 잠그면, 다른 발행을 기다린 뒤 PostgreSQL이 행을 다시 평가(EvalPlanQual)할 때 옛 버전 행과 더 이상 조인되지 않아 행이 사라진 것처럼 보이고, 409여야 할 요청이 404가 된다. 그래서 잠금(문장 1)과 버전 번호 조회(문장 2)를 분리한다.
+  5. **이름은 버전 밖**: `PATCH /api/characters/:id`는 `name`만 바꾸고(버전을 만들지 않음, `updated_at` 갱신) 내용 변경은 `POST .../versions`로만 한다. 이름 변경은 그 캐릭터를 쓰는 모든 기존 세션의 이후 턴에 적용된다 (소유자 결정 Q1a, [D6](REQUIREMENTS.md#m1-동작-결정)과 같은 방식). 따라서 `characters.name`이 버전 없는 필드라서 생기던 "`{{char}}`가 불변 프롬프트에 쓰이는데 이름이 바뀌면 과거 프롬프트를 재현할 수 없다"는 모순은 **이 동작을 수용하는 것으로 해소**한다 (프롬프트 스냅샷 `llm_calls.prompt_snapshot`은 M3에서 따로 남는다).
+  6. **`prompt_hash` v1**: 소문자 16진 sha256, 입력은 `JSON.stringify(["lcc.character-prompt.v1", lang, description, personality, scenario, greeting, alternateGreetings, exampleDialogs, systemPrompt, postHistoryInstructions])`의 UTF-8. `name`, `creator_notes`, `source_card`는 제외한다.
+  7. **`lang`은 zod로만 검증**한다 (`ko`/`en`/`ja`). DB CHECK와 마이그레이션은 추가하지 않았다 (소유자 승인).
+  8. 발행 대 삭제 경쟁은 잠금 대기 후 `not_found`(404), `PATCH` 대 발행은 둘 다 성공한다.
+- 검토한 대안: 조인한 `FOR UPDATE` 단일 문장(위 EvalPlanQual 이유로 404 오류), 낙관적 락만 사용(재시도 시 500 가능), `lang` DB CHECK(마이그레이션 필요, 목록 확장 시 전방 마이그레이션이 또 필요).
+- 선택 이유: 두 문장 + 행 잠금이 20개 병렬 발행에서 성공 1건과 409 19건을 500 없이 보장한다 (AC5). 이름을 버전 밖에 두면 이름 수정이 버전을 쌓지 않는다.
+- 영향: 버전은 상한 없이 누적된다 (선택적으로 변경 없는 발행 단축). 같은 캐릭터의 `current_version_id`와 `chat_sessions.character_version_id`가 같은 캐릭터를 가리킨다는 것은 DB가 보장하지 않으므로 이후 복합 FK 전방 마이그레이션을 검토한다. [API 명세](API.md#캐릭터-m1-i3), [데이터 모델](DATA_MODEL.md#캐릭터-버전-발행-m1-i3), [기능 기록](features/2026-11-29-m1-character-crud.md).
+
+## ADR-028: 삭제된 캐릭터의 대화는 조회 시 조인으로 숨긴다
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: [D11](REQUIREMENTS.md#m1-동작-결정)은 캐릭터를 soft delete하면 그 캐릭터의 세션도 숨기라고 정했다. 세션 행의 `deleted_at`을 함께 바꾸면 쓰기가 늘고 삭제된 대화와 "캐릭터 삭제로 숨겨진 대화"를 구분할 수 없다.
+- 결정: 캐릭터 삭제는 `characters.deleted_at`(과 `updated_at`)만 쓴다. `chat_sessions.deleted_at`은 바꾸지 않는다. 세션을 읽는 모든 곳은 `characters.deleted_at IS NULL` 조인으로 숨긴다 (페르소나의 `sessionCount`는 이미 이 조인을 쓴다). **I4 요구사항**: 세션 목록·개수 조회마다 이 조인을 포함하고, 세션 생성 트랜잭션에서 캐릭터를 단일 테이블 `SELECT ... FROM characters WHERE id AND owner AND deleted_at IS NULL FOR SHARE`(조인 없음)로 잠근 뒤 **잠금 아래에서 `current_version_id`를 읽어** 세션에 고정한다. 잠금 없이 읽으면 삭제 또는 발행과 경쟁할 수 있다.
+- 검토한 대안: 삭제 시 `chat_sessions.deleted_at`을 같이 갱신(쓰기 증가, 의미 혼합), 세션 FK `ON DELETE`(soft delete는 행을 지우지 않아 동작하지 않음).
+- 선택 이유: 쓰기가 한 행뿐이고 "사용자가 삭제한 대화"와 "숨겨진 대화"를 구분할 수 있으며, 복원이 생기면(현재 없음) 조인 조건만 풀면 된다.
+- 영향: 세션을 읽는 모든 쿼리가 조인 규칙을 지켜야 한다 (I4 이후). `FOR SHARE`는 `FOR NO KEY UPDATE`(발행)·soft delete의 `UPDATE`와 충돌하므로 생성과 삭제·발행이 직렬화된다 ([ADR-026](#adr-026-페르소나-삭제는-soft-delete-마이그레이션-0003-옵션-b)의 페르소나 규칙과 같은 방식). 물리 삭제는 M7 Purger. [데이터 모델](DATA_MODEL.md#캐릭터-버전-발행-m1-i3).
+
+## ADR-029: 토큰 계산은 `@huggingface/tokenizers`, 설치 시점에 고정 다운로드, 런타임은 로컬 전용
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: [D14](REQUIREMENTS.md#m1-동작-결정)는 캐릭터 정의가 3000 토큰을 넘으면 경고와 추정치를 보이라고 정했고, 소유자는 서버 측 실제 토크나이저를 선택했다. 설계 문서는 `@huggingface/transformers`를 가리켰으나, 이 패키지는 `onnxruntime-node`(약 300 MB, postinstall), `onnxruntime-web`, `sharp`를 필수로 끌어온다.
+- 결정:
+  1. 의존성은 **`@huggingface/tokenizers` 0.2.0**(정확한 버전, 순수 JS, 의존성 없음, Apache-2.0, 설치 스크립트 없음)이며 `packages/adapters`에 둔다. `@huggingface/transformers`는 쓰지 않는다. 이 패키지의 타입은 NodeNext에서 `any`로 풀리므로 `hf-tokenizers-bridge.ts`가 export를 `unknown`으로 받아 런타임 검사 후 `Reflect.construct`/`Reflect.apply`로 호출한다 (`as`/`any` 없음).
+  2. **런타임 네트워크 없음**. `make tokenizers`(`make setup`이 기본 실행, `SKIP_TOKENIZERS=1`로 생략)가 매니페스트(`packages/adapters/src/tokenizer/manifest.ts`)에 고정된 리비전(40자 커밋)의 파일을 내려받아 sha256과 크기 상한을 검증한 뒤 원자적으로 저장한다 (`<TOKENIZER_CACHE_DIR>/<org>__<name>/<revision>/`, 기본 `./.cache/tokenizers`, gitignore). 매니페스트는 `Qwen/Qwen3-8B`만 담는다 (기본 chat 프로필 `config/models.yaml`). `HF_TOKEN`은 gated 모델에만 쓰며 로그·출력하지 않는다 (현재 gated 항목 없음).
+  3. api는 부팅 시 기본 chat 프로필의 토크나이저를 한 번 로드한다. 파일이 없거나 검증에 실패하면 **휴리스틱으로 대체**하고(`method: 'heuristic'`, `tokenizer: null`) `warn`을 한 번 남긴다 (`make tokenizers` 안내, 경로는 워크스페이스 상대). UI는 휴리스틱일 때 "(대략적인 추정)"으로 표시한다.
+  4. 코어 포트에서 `TokenCounter`(`modelId`, `count`)를 `Tokenizer`(`countMessages` 포함)에서 분리한다.
+  5. 추정은 슬롯 ①의 필드(시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화)만 센다. 플랫폼 규칙과 채팅 템플릿은 I5 전까지 제외한다.
+- 검토한 대안: `@huggingface/transformers`(위 의존성 비용), 런타임 다운로드(오프라인 불가, 공급망 위험), 글자 수 휴리스틱만 사용(실제 토큰과 차이가 큼, 대체 경로로만 유지).
+- 선택 이유: 순수 JS 라이브러리는 설치가 가볍고, 고정 리비전 + sha256 검증으로 재현성과 무결성을 확보하며, 런타임에는 네트워크 없이 동작한다. Python `tokenizers` 대비 13개 입력 13/13 일치로 정확성을 확인했다. 부팅 로드 약 0.2초, 최악 입력 카운트 약 0.1~0.17초, RSS 약 350 MB.
+- 영향: [`design/LLM_AND_MODELS.md`](design/LLM_AND_MODELS.md)의 "토큰 계산" 서술을 이 결정으로 갱신했다. 추정은 동기 CPU이므로 스트리밍과 같은 프로세스에서 돌 때 워커 스레드를 검토한다 (I5/I6). 모델을 추가하려면 매니페스트에 리비전과 sha256을 고정해야 한다. `make test`는 네트워크·캐시가 필요 없고, 일치 테스트(`tokenizer-parity.int.test.ts`)는 캐시가 없으면 건너뛴다. [기능 기록](features/2026-11-29-m1-character-crud.md).
+
+## ADR-030: 요청 본문 한도는 코드 상수 4 MiB (전역)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: Fastify 기본 본문 한도는 1 MiB다. 캐릭터 필드 한도(소유자 결정 Q3a)의 최악 본문은 UTF-16 코드 유닛 약 565,080개(이름 80 + 설명 20000 + 성격·시나리오·첫 인사·시스템 프롬프트 각 10000 + 대화 기록 뒤 지시 5000 + 대체 인사 20 × 10000 + 예시 대화 30 × 10000)이며, 한국어는 UTF-8로 약 1.70 MB, 모든 문자가 `\u00XX`로 이스케이프되는 경우 약 3.39 MB다. 1 MiB로는 정상 입력이 413이 된다.
+- 결정: `apps/api/src/app.factory.ts`의 `API_BODY_LIMIT_BYTES = 4 * 1024 * 1024`와 `createApiFastifyAdapter()`(`new FastifyAdapter({ bodyLimit })`)로 **전역** 한도를 4 MiB로 올린다. `createApp`과 테스트가 같은 어댑터 생성기를 쓴다. 환경 변수로 노출하지 않는다 (소유자 승인: 코드 상수). 초과하면 413 `PAYLOAD_TOO_LARGE`, 본문 `{ "error": { "code": "PAYLOAD_TOO_LARGE", "message": "Request body is too large" } }`.
+- 검토한 대안: 환경 변수(설정 표면 증가, 한도는 스키마와 맞물려 함께 바뀜), 캐릭터 라우트에만 적용(전역 한도 훅 구조가 단순하지 않고 토큰 추정도 같은 크기를 받음), 1 MiB 유지(정상 최악 입력 거부).
+- 선택 이유: 최악의 정상 입력 3.39 MB를 수용하면서 상한이 명확하다. 스키마 한도를 바꾸면 이 상수의 계산도 다시 해야 한다.
+- 영향: 모든 JSON 엔드포인트가 최대 4 MiB 본문을 받는다. 필드 한도를 늘리면 이 상수를 다시 검토한다. 통합 테스트가 최악 본문 수용과 4 MiB 초과 413을 확인한다. [API 명세](API.md#공통-규칙).

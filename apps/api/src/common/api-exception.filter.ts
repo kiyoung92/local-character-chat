@@ -1,6 +1,7 @@
 import { Catch, HttpException, HttpStatus, Inject, Logger } from '@nestjs/common';
 import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { pgErrorCode, pgErrorConstraint } from '@lcc/db';
 import { API_ERROR_CODES } from '@lcc/shared';
 import type { ApiError } from '@lcc/shared';
 
@@ -42,6 +43,61 @@ function clientErrorStatus(exception: unknown): number | undefined {
   return undefined;
 }
 
+// 5xx 로그에 남길 오류 요약. 메시지와 cause는 넣지 않는다:
+// DrizzleQueryError의 메시지는 SQL과 바인딩 파라미터(사용자 입력)를 담고, pg 오류 detail에도 입력 값이 들어간다.
+// 스택에서는 머리부(이름: 메시지)를 위치로 잘라 내고, 엄격한 V8 호출 프레임 형식의 줄만 남긴다.
+export interface InternalErrorLog {
+  readonly errName: string;
+  readonly pgCode?: string;
+  readonly constraint?: string;
+  readonly stack?: string;
+}
+
+// V8 호출 프레임: "    at fn (file:line:col)" 또는 "    at file:line:col"
+const STACK_FRAME = /^\s+at\s.+(\(.+:\d+:\d+\)|:\d+:\d+)$/;
+
+// 스택 머리부(`${name}: ${message}`)는 메시지가 여러 줄이면 여러 줄에 걸친다.
+// 메시지 줄이 프레임처럼 보여도 남지 않도록 패턴이 아니라 위치로 머리부를 잘라 낸다.
+function stackWithoutHeader(error: Error, stack: string): string {
+  const { message } = error;
+  const header = message === '' ? error.name : `${error.name}: ${message}`;
+  if (stack.startsWith(header)) {
+    return stack.slice(header.length);
+  }
+  // 스택을 캡처한 뒤 name이 바뀐 경우 등: 머리부 안의 메시지 위치를 찾아 그 뒤만 쓴다
+  if (message !== '') {
+    const index = stack.indexOf(message);
+    if (index !== -1) {
+      return stack.slice(index + message.length);
+    }
+  }
+  // 머리부를 찾지 못하면 아래의 엄격한 프레임 패턴만으로 거른다
+  return stack;
+}
+
+function stackFrames(exception: unknown): string {
+  if (!(exception instanceof Error) || typeof exception.stack !== 'string') {
+    return '';
+  }
+  return stackWithoutHeader(exception, exception.stack)
+    .split('\n')
+    .filter((line) => STACK_FRAME.test(line))
+    .join('\n');
+}
+
+export function internalErrorLog(exception: unknown): InternalErrorLog {
+  const errName = exception instanceof Error ? exception.name : typeof exception;
+  const pgCode = pgErrorCode(exception);
+  const constraint = pgErrorConstraint(exception);
+  const frames = stackFrames(exception);
+  return {
+    errName,
+    ...(pgCode === undefined ? {} : { pgCode }),
+    ...(constraint === undefined ? {} : { constraint }),
+    ...(frames === '' ? {} : { stack: frames }),
+  };
+}
+
 export interface MappedError {
   readonly status: number;
   readonly body: ApiError;
@@ -76,8 +132,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const mapped = mapException(exception);
     if (mapped.status >= 500) {
-      // 스택은 로그에만 남긴다
-      this.logger.error({ err: exception }, 'request failed with an internal error');
+      // 응답에는 내부 정보를 넣지 않고, 로그에도 요청 값이 섞일 수 있는 메시지/파라미터는 남기지 않는다
+      this.logger.error(internalErrorLog(exception), 'request failed with an internal error');
     }
     const { httpAdapter } = this.adapterHost;
     httpAdapter.reply(host.switchToHttp().getResponse(), mapped.body, mapped.status);
