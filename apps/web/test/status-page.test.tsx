@@ -354,19 +354,19 @@ describe('StatusPage: 오래된 응답 표시 (stale)', () => {
   const STALE_TEXT = '이전 응답 (오래됨)';
 
   function root(container: HTMLElement): HTMLElement {
-    const section = container.querySelector('section');
+    const section = container.querySelector<HTMLElement>('section[data-stale]');
     if (section === null) {
       throw new Error('status page root not found');
     }
     return section;
   }
 
-  it('정상 로딩 직후에는 stale 태그와 stale 클래스가 없다', async () => {
+  it('정상 로딩 직후에는 stale 태그와 stale 표시(data-stale)가 없다', async () => {
     const { view } = await renderLoaded(respondWith(healthResponse()));
 
     expect(screen.queryByText(STALE_TEXT)).toBeNull();
-    expect(root(view.container).classList.contains('status-page--stale')).toBe(false);
-    expect(view.container.querySelector('.status-page__stale-tag')).toBeNull();
+    expect(root(view.container).getAttribute('data-stale')).toBe('false');
+    expect(view.container.querySelector('[data-slot="stale-tag"]')).toBeNull();
   });
 
   it('503 down 응답(상태 데이터)은 오류가 아니므로 stale이 아니다', async () => {
@@ -381,10 +381,10 @@ describe('StatusPage: 오래된 응답 표시 (stale)', () => {
     );
 
     expect(screen.queryByText(STALE_TEXT)).toBeNull();
-    expect(root(view.container).classList.contains('status-page--stale')).toBe(false);
+    expect(root(view.container).getAttribute('data-stale')).toBe('false');
   });
 
-  it('성공 뒤에 오류가 나면 stale 클래스와 텍스트 태그가 전체 상태 배지 뒤에 나타난다 (aria-live 안)', async () => {
+  it('성공 뒤에 오류가 나면 data-stale 표시와 텍스트 태그가 전체 상태 배지 뒤에 나타난다 (aria-live 안)', async () => {
     const user = userEvent.setup();
     const { view } = await renderLoaded(respondWith(healthResponse()), failWithNetworkError);
 
@@ -392,10 +392,12 @@ describe('StatusPage: 오래된 응답 표시 (stale)', () => {
     await screen.findByRole('alert');
 
     const tag = screen.getByText(STALE_TEXT);
-    expect(tag.classList.contains('status-page__stale-tag')).toBe(true);
-    expect(root(view.container).classList.contains('status-page--stale')).toBe(true);
+    expect(tag.getAttribute('data-slot')).toBe('stale-tag');
+    expect(root(view.container).getAttribute('data-stale')).toBe('true');
+    // 하위 요소의 stale 테두리 스타일(group-data-[stale=true])이 동작하려면 루트가 group이어야 한다
+    expect(root(view.container).classList.contains('group')).toBe(true);
     // 색이 아닌 텍스트로 알리며, 스크린 리더가 전체 상태와 함께 읽도록 aria-live 영역의 전체 상태 줄 안에 있다
-    const overall = tag.closest('.status-page__overall');
+    const overall = tag.closest('[data-slot="overall"]');
     expect(overall).not.toBeNull();
     expect(overall?.closest('[aria-live="polite"]')).not.toBeNull();
     const overallText = overall?.textContent ?? '';
@@ -405,14 +407,14 @@ describe('StatusPage: 오래된 응답 표시 (stale)', () => {
     expect(within(rowFor('PostgreSQL')).getByText('정상')).toBeTruthy();
   });
 
-  it('데이터 없이 오류만 있으면 stale 태그와 클래스가 없다', async () => {
+  it('데이터 없이 오류만 있으면 stale 태그와 stale 표시가 없다', async () => {
     stubFetch(failWithNetworkError);
     const { container } = renderWithQuery(<StatusPage />);
 
     await screen.findByRole('alert');
 
     expect(screen.queryByText(STALE_TEXT)).toBeNull();
-    expect(root(container).classList.contains('status-page--stale')).toBe(false);
+    expect(root(container).getAttribute('data-stale')).toBe('false');
   });
 
   it('오류 뒤 새로고침이 성공하면 stale 표시가 사라진다', async () => {
@@ -427,7 +429,7 @@ describe('StatusPage: 오래된 응답 표시 (stale)', () => {
       expect(screen.queryByText(STALE_TEXT)).toBeNull();
     });
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(root(view.container).classList.contains('status-page--stale')).toBe(false);
+    expect(root(view.container).getAttribute('data-stale')).toBe('false');
   });
 
   it('스키마 오류가 이전 성공 뒤에 나도 stale로 표시한다', async () => {

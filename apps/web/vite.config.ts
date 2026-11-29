@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
@@ -32,7 +33,7 @@ export default defineConfig(() => {
 
   return {
     root: webRoot,
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
     server: {
       // LAN에 노출하지 않도록 호스트는 환경 변수로 바꿀 수 없게 고정한다
       host: '127.0.0.1',

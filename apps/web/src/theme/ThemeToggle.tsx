@@ -39,24 +39,28 @@ export function ThemeToggle({ preference, resolved, onChange }: ThemeToggleProps
       : `현재: ${PREFERENCE_LABELS[preference]}`;
 
   return (
-    <fieldset className="theme-toggle" aria-describedby={statusId}>
-      <legend className="theme-toggle__legend">테마</legend>
-      <div className="theme-toggle__options">
+    <fieldset className="m-0 flex flex-wrap items-center gap-x-3 gap-y-2 border-0 p-0" aria-describedby={statusId}>
+      <legend className="float-left mr-1 p-0 text-sm text-muted-foreground">테마</legend>
+      {/* 포커스 표시: 그룹 바깥 링(헤더 배경과 대비) + 옵션 안쪽 링(선택 채움과 대비).
+          그룹이 overflow-hidden이라 옵션 자체에 양수 offset 외곽선을 그리면 잘린다. */}
+      <div className="inline-flex overflow-hidden rounded-lg border border-border has-[input:focus-visible]:outline-3 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring">
         {THEME_PREFERENCES.map((option) => (
-          <label key={option} className="theme-toggle__option">
+          <label key={option} className="relative inline-flex border-border not-first:border-l">
             <input
-              className="theme-toggle__input"
+              className="peer absolute inset-0 m-0 cursor-pointer opacity-0"
               type="radio"
               name={name}
               value={option}
               checked={preference === option}
               onChange={handleChange}
             />
-            <span className="theme-toggle__label">{PREFERENCE_LABELS[option]}</span>
+            <span className="bg-card px-3 py-1.5 text-sm text-foreground peer-checked:bg-primary peer-checked:font-semibold peer-checked:text-primary-foreground peer-focus-visible:shadow-[inset_0_0_0_3px_var(--ring)] peer-checked:peer-focus-visible:shadow-[inset_0_0_0_2px_var(--primary),inset_0_0_0_4px_var(--primary-foreground)]">
+              {PREFERENCE_LABELS[option]}
+            </span>
           </label>
         ))}
       </div>
-      <span id={statusId} className="theme-toggle__current">
+      <span id={statusId} className="text-sm text-muted-foreground">
         {currentText}
       </span>
     </fieldset>

@@ -95,6 +95,16 @@ describe('index.html 인라인 테마 스크립트', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
+  it('인라인 스크립트는 모듈 스크립트보다 먼저 온다 (첫 페인트 전 테마 적용)', () => {
+    const inlineIndex = indexHtml.indexOf('<script>');
+    const moduleIndex = indexHtml.indexOf('<script type="module"');
+    expect(inlineIndex).toBeGreaterThanOrEqual(0);
+    expect(moduleIndex).toBeGreaterThanOrEqual(0);
+    expect(inlineIndex).toBeLessThan(moduleIndex);
+    // 모듈 스크립트 앞에 다른 <script>가 끼어들지 않는다 (인라인 스크립트가 첫 번째 스크립트)
+    expect(indexHtml.slice(0, inlineIndex)).not.toContain('<script');
+  });
+
   it('스크립트는 저장소 키로 lcc.theme을 쓰고 color-scheme 메타를 선언한다', () => {
     expect(inlineThemeScript()).toContain("'lcc.theme'");
     expect(indexHtml).toContain('<meta name="color-scheme" content="light dark" />');

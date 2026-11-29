@@ -25,7 +25,7 @@ make dev       # up -> build -> tsc watch + api + worker + web
 
 - `make dev`는 내부에서 `make up`과 `pnpm build`를 먼저 실행하므로 인프라가 이미 떠 있으면 바로 실행해도 된다.
 - Ctrl-C로 `concurrently -k`가 네 프로세스를 모두 종료한다.
-- 접속 (기본 포트): web `http://127.0.0.1:5173`, api 헬스 `http://127.0.0.1:3000/api/health` (web 프록시 경유도 가능: `http://127.0.0.1:5173/api/health`), kafka-ui는 선택 사항이며 `make kafka-ui` 후 `http://127.0.0.1:18080`.
+- 접속 (기본 포트): web `http://127.0.0.1:5173` (홈), 상태 화면 `http://127.0.0.1:5173/status` (M1 PR1부터 상태 화면은 `/status`), api 헬스 `http://127.0.0.1:3000/api/health` (web 프록시 경유도 가능: `http://127.0.0.1:5173/api/health`), kafka-ui는 선택 사항이며 `make kafka-ui` 후 `http://127.0.0.1:18080`.
 - api는 Host 헤더 허용 목록을 적용한다: 브라우저는 `http://127.0.0.1:5173` 또는 `http://localhost:5173`으로 접속한다. 그 외 Host(예: LAN IP, 임의 도메인)로 api를 직접 호출하면 421 `MISDIRECTED_REQUEST`. `API_PORT`/`WEB_DEV_PORT`를 바꾸면 api 허용 목록과 Vite dev 서버 포트·프록시 대상이 함께 바뀐다 (`apps/web/vite.config.ts`가 루트 `.env`와 `process.env`에서 같은 값을 읽는다). `API_HOST`를 루프백이 아닌 값으로 두면 api가 경고를 남긴다.
 - Ollama가 꺼져 있으면 api는 계속 동작하며 헬스가 `degraded`로 표시된다. `make check-prereqs`는 Ollama 서버 실행 여부도 확인하며, 꺼져 있으면 `make setup`의 `ollama pull`은 실패한다.
 

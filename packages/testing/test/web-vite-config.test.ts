@@ -137,6 +137,13 @@ describe('apps/web/vite.config.ts 빌드 모드 (resolveConfig)', () => {
     expect(lastTwo(config.envDir)).toEqual(['apps', 'web']);
   });
 
+  it('플러그인에 @tailwindcss/vite 플러그인이 포함된다 (Tailwind v4 빌드 연동)', async () => {
+    const config = await resolveBuildConfig(path.join(WEB_DIR, 'vite.config.ts'));
+
+    const names = config.plugins.map((plugin) => plugin.name);
+    expect(names.some((name) => name.startsWith('@tailwindcss/vite')), names.join(', ')).toBe(true);
+  });
+
   // 실제 저장소 설정 파일 (저장소 루트 .env는 읽기만 하고 값은 출력/수정하지 않는다)
   it('실제 설정 파일도 production 빌드 설정을 유지하고 dist에 아무것도 쓰지 않는다', async () => {
     const distExisted = existsSync(path.join(WEB_DIR, 'dist'));

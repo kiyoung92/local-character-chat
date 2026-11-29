@@ -113,7 +113,12 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 결정: React 19 + Vite + TanStack Query 유지, 스타일 Tailwind CSS v4, UI 컴포넌트 shadcn/ui(Radix 기반, 소스를 프로젝트에 복사하므로 엄격 TS 규칙을 동일 적용), 라우팅 TanStack Router(경로 파라미터 타입 검사), 폼 react-hook-form + zod(공유 스키마), 긴 메시지 목록 TanStack Virtual, 메시지 렌더링 react-markdown + sanitize(카드 유래 HTML 안전 처리).
 - 검토한 대안: 사용자 확정 사항이라 대안 비교 기록 없음.
 - 선택 이유: 타입 안전한 라우팅·폼과 공유 zod 스키마 재사용, 컴포넌트 소스 소유로 엄격 TS 규칙 적용 가능.
-- 영향: M1에서 도입. M0 상태 페이지는 일반 CSS로 유지하다 전환. 주요 화면: 홈, 캐릭터 상세/편집, 채팅, 설정. 도입 시 `web`의 의존 방향 규칙(`@lcc/shared`만 의존)은 유지.
+- 영향: M1에서 도입. 주요 화면: 홈, 캐릭터 상세/편집, 채팅, 설정. 도입 시 `web`의 의존 방향 규칙(`@lcc/shared`만 의존)은 유지.
+- 갱신 (2026-11-29, M1 PR1 [기록](features/2026-11-29-m1-web-ui-foundation.md)):
+  - **선택지 B 적용**: 소유자가 "M0 상태 페이지는 일반 CSS로 유지" 방침을 바꿔, 상태 페이지와 `ThemeToggle`을 PR1에서 Tailwind 유틸리티로 즉시 전환했다 (BEM CSS 삭제, 표시 문구·역할·aria 속성·네이티브 라디오 입력은 유지).
+  - **shadcn/ui는 Radix 없이 손으로 vendoring**: `Button`(`asChild` 없음), `Card`, `EmptyState`, `PlaceholderPage`를 `apps/web/src/components`에 직접 옮겨 엄격 TS 규칙(`as` 금지, 억제 주석 금지)에 맞게 수정했다. `@radix-ui/*`, shadcn CLI, `lucide-react`, `tw-animate-css`는 도입하지 않았다. Radix가 필요한 컴포넌트(대화상자 등)가 생기면 그때 다시 결정한다.
+  - **TanStack Router는 코드 기반 라우팅**: 파일 기반 라우팅의 생성 파일 `routeTree.gen.ts`는 `eslint-disable`/`ts-nocheck`를 포함해 타입 안정성 정책(완화 금지)과 충돌하고, 라우터 Vite 플러그인은 자체 완결형 `vite.config` 테스트(`web-vite-config.test.ts`의 scratch `resolveConfig`, `infra-config.test.ts`의 정규식 검사)를 깨뜨린다. 따라서 `createRootRouteWithContext` + `addChildren`로 라우트 트리를 직접 구성한다.
+  - 신규 의존성(모두 정확한 버전 고정): `@tanstack/react-router` 1.170.46, `class-variance-authority` 0.7.1, `clsx` 2.1.1, `tailwind-merge` 3.7.1, `tailwindcss` 4.3.5, `@tailwindcss/vite` 4.3.5.
 
 ## ADR-012: 테마는 시스템 기본 + 토글, `.dark` 클래스
 
@@ -124,6 +129,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 검토한 대안: 사용자 확정 사항이라 대안 비교 기록 없음.
 - 선택 이유: 시스템 설정을 존중하면서 사용자가 명시적으로 덮어쓸 수 있게 한다.
 - 영향: `apps/web/src/theme`(`theme.ts`, `useTheme.ts`, `ThemeToggle.tsx`), 인라인 스크립트와 테스트(`theme*.test.*`). 브라우저 QA 1회차에서 토글 포커스 링 미표시가 지적되어 수정됨 ([M0 기록](features/2026-11-29-m0-foundation.md)).
+- 갱신 (2026-11-29, M1 PR1): Tailwind v4 도입으로 색은 `apps/web/src/styles.css`의 shadcn 방식 토큰(`--background`, `--foreground`, `--card`, `--primary`, `--muted-foreground`, `--border`, `--ring`, `--destructive` 등)을 `:root`와 `.dark`에 정의하고 `@theme inline`으로 Tailwind `--color-*`에 매핑한다. 상태 색은 Tailwind `--color-*` 네임스페이스와 충돌하지 않도록 `--status-{ok,warn,down,neutral}-{fg,bg}`로 이름을 바꿨다. `@custom-variant dark (&:where(.dark, .dark *));`로 `.dark` 클래스를 그대로 쓴다. 인라인 FOUC 스크립트는 변경 없음. `--color-*`에 16진수 값을 직접 대입하지 않는다 (`web-styles-contract.test.ts`가 강제).
 
 ## ADR-013: 테스트용 Kafka 이미지는 compose와 다르다
 
@@ -219,10 +225,30 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 배경: 공개 저장소 협업을 위해 브랜치·병합·이슈/PR 작성 규칙이 필요하다. GitHub의 닫기 키워드(`Closes #N`)는 기본 브랜치를 대상으로 하는 PR에서만 이슈를 닫는다. 또한 에이전트가 외부에 보이는 쓰기 작업을 임의로 수행하지 않아야 한다.
 - 결정:
   1. 브랜치: `main`(릴리스됨), `develop`(통합, GitHub 기본 브랜치), `feature/<short-title>`.
-  2. 병합: feature → develop은 Squash and merge, develop → main은 Create a merge commit. 병합은 소유자가 수행한다.
+  2. 병합: feature → develop은 Squash and merge, develop → main은 Create a merge commit. 병합은 소유자가 수행한다. (2026-11-29 변경: 사용자가 특정 PR의 병합을 명시적으로 요청하면 Claude가 상태 확인 후 대상 브랜치에 허용된 방식으로 병합하고 바로 로컬 동기화한다. rulesets 우회와 `--admin`은 금지.)
   3. 이슈·PR 본문은 Claude가 루트 `/.drafts/`(gitignore)에 초안으로 작성한다. git push와 `gh` 쓰기 작업은 사용자의 명시적 요청이 있을 때만 수행한다 (소유자 결정 "B").
   4. 병합 후 로컬 동기화와 squash 병합 브랜치 삭제는 MERGED 상태와 `headRefOid`를 확인한 뒤에만 한다.
   5. 소유자가 저장소에서 설정할 항목(기본 브랜치, squash 기본 메시지, 브랜치별 병합 방식 rulesets, Private vulnerability reporting, 브랜치 보호)은 `CLAUDE.md`에 체크리스트로 둔다.
 - 검토한 대안: `main`을 기본 브랜치로 두는 단일 흐름(`Closes #N`이 feature PR에서 동작하지 않음), 에이전트가 직접 게시(공개 저장소에 대한 의도치 않은 쓰기 위험).
 - 선택 이유: `develop`을 기본 브랜치로 두면 feature PR의 닫기 키워드가 동작한다. 초안 먼저 방식은 공개 전에 소유자가 내용을 확인하게 한다.
 - 영향: [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md). 소유자 설정은 저장소 생성 후 수행해야 한다.
+
+## ADR-022: 컨텍스트 초과 시 오래된 턴 임시 제외 (M4까지 예외)
+
+- 날짜: 2026-11-29
+- 상태: 유효 (M4에서 대체 예정)
+- 배경: 기본 원칙은 "요약되지 않은 턴은 잘라내지 않는다"이다. 그러나 계층 요약은 M4에서 도입되므로 M1에는 요약이 없고, 긴 대화가 모델 컨텍스트 예산을 넘으면 요청이 실패한다.
+- 결정 (M1 결정 D13): M4 전까지 한시적 예외로, 컨텍스트가 예산을 넘으면 **가장 오래된 턴부터 제외**하고 사용자에게 "오래된 대화 일부가 문맥에서 제외되었습니다" 안내를 표시한다. 제외 대상은 DB에서 삭제하지 않으며(화면에는 그대로 보임) 프롬프트 구성에서만 빠진다.
+- 검토한 대안: 요청 거부(대화를 이어갈 수 없음), M1에 간이 요약 도입(M4 설계와 중복).
+- 선택 이유: M1에서 긴 대화가 막히지 않게 하되, 잘림이 조용히 일어나지 않도록 사용자에게 알린다.
+- 영향: [요구사항](REQUIREMENTS.md)의 "요약되지 않은 턴은 잘라내지 않는다"에 M4까지 예외 주석. M4에서 요약이 도입되면 이 ADR을 `대체됨`으로 표시하고 예외를 제거한다. 컨텍스트 빌더(I5)가 안내 플래그를 반환한다.
+
+## ADR-023: 연결 끊김 시 유예 시간 후 생성 중단
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: [ARCHITECTURE](ARCHITECTURE.md)는 "클라이언트 연결이 끊겨도 생성은 계속하고 부분 저장"으로, [TESTING](TESTING.md)은 "연결 종료 시 AbortController로 Ollama 스트림까지 끊기는지 통합 테스트(필수)"로 서술해 서로 모순이었다.
+- 결정 (M1 결정 D1): 구독자(SSE 연결)가 하나라도 있으면 생성을 계속한다. 구독자가 0이 되면 **유예 시간(환경 변수로 설정, 예시 30초)** 후 Ollama 요청을 `AbortController`로 중단하고, 그때까지의 부분 응답을 `cancelled` 상태로 저장한다. 유예 시간 안에 재연결하면 이어서 받는다(재개).
+- 검토한 대안: 연결 끊김 즉시 중단(새로고침·일시적 끊김에도 생성이 날아감), 끊겨도 끝까지 생성(GPU 낭비, 취소 불가).
+- 선택 이유: 재개를 가능하게 하면서도 아무도 보지 않는 생성이 무기한 GPU를 쓰지 않는다.
+- 영향: 필수 통합 테스트는 "구독자 0 + 유예 시간 경과 → Ollama 스트림 중단 + 부분 저장"으로 구체화한다. 유예 시간 env 변수는 구현 PR(I6/I7)에서 추가하고 `.env.example`·문서에 반영한다. ARCHITECTURE/TESTING의 해당 서술은 해당 PR에서 이 ADR 기준으로 정리한다. 상세 계획은 [PROJECT_STATUS](PROJECT_STATUS.md)의 M1 계획 참고.
