@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> M1 PR1(웹 UI 기반) 기준 실제 구성이다. `make test` 결과: **64 파일 / 1229 테스트 통과** (코드 리뷰 LOW 반영 후 재실행 기준, 이전 기준: GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 시점은 58 / 1103, M0 보강 시점은 56 / 1006) (단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사 포함, 2026-11-29. M0 시점은 49 / 712). `make typecheck`, `make lint`, `make db-drift`도 통과. E2E와 eval은 아직 없다. 브라우저 QA는 M0 보강에서는 재실행하지 않았고(UI 변경 없음), M1 PR1에서 실행했다 (`QA passed`).
+> M1 I2(변경 요청 가드 + 페르소나) 기준 실제 구성이다. vitest 결과: **71 파일 / 1617 테스트 통과** (3회차 검증, typecheck·lint·`make db-drift`·web build도 통과. 이전 기준: M1 PR1 64 / 1229, I2 1회차 71 / 1587, 2회차 71 / 1598, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 시점은 58 / 1103, M0 보강 시점은 56 / 1006. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2 신규 파일은 그 아래 목록에 따로 적었다) GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 시점은 58 / 1103, M0 보강 시점은 56 / 1006) (단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사 포함, 2026-11-29. M0 시점은 49 / 712). 브라우저 QA는 I2에서 실행했다 (아래 `M1 페르소나 설정`). `make typecheck`, `make lint`, `make db-drift`도 통과. E2E와 eval은 아직 없다. 브라우저 QA는 M0 보강에서는 재실행하지 않았고(UI 변경 없음), M1 PR1에서 실행했다 (`QA passed`).
 
 ## 테스트 종류와 도구
 
@@ -13,7 +13,7 @@
 | 타입 | Vitest typecheck 모드, `expectTypeOf` | `<pkg>/test/**/*.test-d.ts` | `make test` | `packages/shared`, `packages/core`. 브랜드 ID 비할당성, envelope/health 타입, 포트 형태 |
 | 통합 | Vitest + `@testcontainers/postgresql`, `@testcontainers/kafka` (testcontainers 12.2.2) | `<pkg>/test/integration/**/*.int.test.ts` | `make test` | 실제 Postgres/Kafka 컨테이너. 실제 Ollama 대신 `OllamaStub` 사용. 컴포즈 스택은 사용하지 않음 |
 | dist 스모크 | 통합 테스트 안에서 `node apps/<app>/dist/main.js` spawn | `apps/api/test/integration/api-dist-smoke.int.test.ts`, `apps/worker/test/integration/worker-boot.int.test.ts` | `make test` | tsc 산출물의 데코레이터 메타데이터로 DI가 연결되는지, SIGTERM 시 종료 코드 0인지 확인 |
-| 웹 컴포넌트 | Vitest + jsdom + @testing-library/react | `apps/web/test/**/*.test.tsx` (및 `*.test.ts`) | `make test` | 앱 셸·라우팅(404, 딥링크), 홈, 상태 페이지(`/status`), 테마(토글, 인라인 스크립트, 다크 모드), API 클라이언트, `idParams` |
+| 웹 컴포넌트 | Vitest + jsdom + @testing-library/react | `apps/web/test/**/*.test.tsx` (및 `*.test.ts`) | `make test` | 앱 셸·라우팅(404, 딥링크), 홈, 상태 페이지(`/status`), 테마(토글, 인라인 스크립트, 다크 모드), API 클라이언트(`fetchJson`, `sendJson`, `sendNoContent`), `idParams`, 페르소나 설정(`settings-personas.test.tsx`) |
 | E2E | Playwright (M1 이후) | 미정 | `make e2e` (현재 플레이스홀더, 종료 코드 0) | |
 | eval | 자체 eval 하네스 | `eval/` | `make eval MODEL=qwen3-8b RERANK=off` (미구현) | 기억 회상, 리랭커 on/off 비교 (M4/M6) |
 
@@ -40,6 +40,24 @@
 | `apps/api` | 12 | health(service/http/int), probes(`kafka.probe` 재연결 경로 포함), zod pipe, http-errors, **host-allowlist**(Host 허용·421·로그 정제), startup-validation(`topics.yaml` 검증 포함), api-dist-smoke |
 | `apps/worker` | 5 | worker-lifecycle, image-test-cli, worker-boot(int), topics-cli(int) |
 | `apps/web` | 11 | app(셸·내비게이션 `aria-current`), client, status-page, theme, theme-toggle, theme-inline-script, routing(404·딥링크·API 호출 없음), home-page, dark-mode(전체 앱에서 `.dark` 토글), id-params, vite-env. 공용 지원 코드는 `test/support.tsx`(`renderAppAt`: memory history + QueryClient + `createAppRouter`) |
+
+### M1 I2에서 추가된 테스트 (2026-11-29)
+
+I2에서 새로 생긴 파일이다 (새 파일 7개, 기존 64개 → 71개).
+
+| 위치 | 내용 |
+|---|---|
+| `packages/shared/test/personas.test.ts` | 페르소나 zod 스키마 (trim, 1~80자, 설명 2000자, NUL 거부 메시지, strict 객체, 수정 시 최소 1개 필드) |
+| `packages/db/test/pg-error.test.ts` | `pgErrorCode`/`pgErrorConstraint` (에러 또는 `cause`에서 SQLSTATE 추출) |
+| `packages/db/test/integration/persona-repository.int.test.ts` | 저장소 CRUD, `sessionCount`(삭제된 대화·캐릭터 제외), soft delete와 대화 `persona_id` 해제, 삭제 후 `not_found`, 20개 병렬 기본 설정이 정확히 1개의 기본을 남기는지, 삭제 대 기본 설정 경쟁 시 500 없음 |
+| `apps/api/test/mutation-guard.test.ts` | 변경 요청 가드 판정 매트릭스(순수 함수)와 bare Fastify 훅 |
+| `apps/api/test/personas.http.test.ts` | 가짜 저장소로 HTTP 계약(상태 코드·에러 본문) |
+| `apps/api/test/integration/personas.int.test.ts` | `createApp` + 컨테이너 + 마이그레이션 + `seedLocalUser`로 AC2.1~2.5 종단 확인, 본문 없는 `DELETE` 204, 빈 JSON 본문 400, 20개 병렬 `PATCH` |
+| `apps/web/test/settings-personas.test.tsx` | 설정 화면(목록·빈 상태·폼·기본 토글·삭제 대화상자) |
+
+기존 테스트도 갱신했다: `packages/shared/test/settings.test.ts`(에러 코드 목록), `packages/db/test/migration-files.test.ts`(마이그레이션 4개, `0003` 정적 검사), `packages/db/test/integration/{migrations,cli,constraints}.int.test.ts`(3→4개, 인덱스 정의, CHECK 23514), `apps/web/test/{client.test.ts,app.test.tsx,support.tsx}`(`/settings`가 `GET /api/personas`를 호출하므로 스텁, `/api/health` 호출 없음 단언).
+
+**`<dialog>` 폴리필 (`apps/web/test/dialog-polyfill.ts`)**: jsdom은 `HTMLDialogElement.showModal()`/`close()`를 구현하지 않는다. `apps/web/test/setup.ts`가 `installDialogPolyfill()`을 호출해, 이 두 메서드가 없을 때만 `open` 속성 토글과 `close` 이벤트를 흉내 낸다. 포커스 트랩, `::backdrop`, Esc(`cancel`) 처리는 흉내 내지 않으므로 `cancel`은 테스트가 직접 일으킨다 (실제 대화상자의 포커스 동작은 브라우저 QA로 확인).
 
 ### 정적 인프라 테스트 (M0 보강)
 
@@ -85,6 +103,20 @@
 7. 상태 화면 `/status`는 위 "상태 페이지 (M0)" 시나리오 1~6을 그대로 적용한다.
 
 M1 PR1 QA에서 브라우저로 확인하지 못한 항목: OS 테마의 실시간 변경, 실제 375px 창(iframe으로 대체), 잘못된 형식 값 시의 안내 문구, FOUC 깜빡임의 육안 확인.
+
+### M1 페르소나 설정 (M1 I2, 재사용 가능)
+
+사전 조건: `make dev` (api + web + Postgres 기동, `make migrate && make seed` 완료), `http://127.0.0.1:5173/settings`. 브라우저가 보내는 요청은 Vite 프록시를 거쳐 변경 요청 가드를 통과한다.
+
+1. **빈 상태와 생성**: 페르소나가 없으면 "아직 페르소나가 없습니다"와 "페르소나 추가" 버튼이 보인다. 모든 컨트롤에 레이블이 있고 키보드만으로 조작할 수 있다. 이름 80자, 설명 2000자 힌트(`n/80`, `n/2000`)가 보인다.
+2. **기본 토글 포커스** (D1 회귀): "기본으로 설정"/"기본 해제"를 누른 뒤 요청 중에도 버튼이 `aria-disabled`/`aria-busy`일 뿐 `disabled`가 아니므로 포커스를 잃지 않는다. 요청 중 포커스가 유지되며 완료 후 "저장했습니다" 상태 메시지(`aria-live` polite)가 나온다. 기본은 항상 최대 1개이고 텍스트 배지 "기본"으로도 구분된다.
+3. **375px 긴 이름** (D2 회귀): 공백 없는 80자 이름이 375px 폭에서 가로 스크롤 없이 줄바꿈된다 (`overflow-wrap`, `min-w-0`).
+4. **필드 오류·상태 메시지 해제** (D3 회귀): 이름을 비우고 저장하면 필드 오류가 나오고 첫 오류 필드에 포커스가 간다. 오류를 고쳐 다시 입력하면 이전 필드 오류와 상태 메시지가 사라진다.
+5. **삭제 대화상자**: "삭제" 클릭 → 제목 "페르소나 삭제", 이름과 영향받는 대화 수 문구가 보이고 초기 포커스가 "취소"에 있다. Esc·"취소"로 닫으면 포커스가 삭제 버튼(트리거)으로 돌아온다. "삭제" 확인 후 목록에서 사라지고 "삭제했습니다" 상태가 나오며 포커스가 "페르소나 추가"로 간다. 요청 중에는 두 버튼이 비활성이고 Esc가 무시되며, 브라우저가 대화상자를 강제로 닫아도(코드 리뷰 LOW) 다시 열려 사용할 수 있다.
+6. **NUL 400**: 이름 또는 설명에 NUL(`\u0000`)을 포함한 요청은 500이 아니라 400 `VALIDATION_FAILED`(메시지 "사용할 수 없는 문자가 포함되어 있습니다.")이다. `curl`로 확인한다 (`Origin` 헤더 필요, [API 명세](API.md#변경-요청-가드-m1-i2)).
+7. **API 가드**: `curl`로 `Origin: http://evil.example` 헤더를 붙여 변경 요청을 보내면 403 `FORBIDDEN`이고 DB 변경이 없다. `Content-Type: text/plain` 본문은 415.
+
+I2 QA에서 브라우저로 확인하지 못한 항목: 삭제 대화상자의 "이 페르소나를 쓰는 대화 N개는 페르소나 없이 계속됩니다" 문구(N>0)는 대화(세션)가 아직 생성될 수 없어 실행하지 못했다 (I4 이후 확인). 3회차(LOW 수정 후) 브라우저 QA 회귀 확인 결과는 [기능 기록](features/2026-11-29-m1-mutation-guard-personas.md)에서 확인한다.
 
 ### 후보 (M1 이후)
 

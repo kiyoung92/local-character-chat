@@ -25,7 +25,7 @@ function cliEnv(databaseUrl: string): Record<string, string> {
 }
 
 describe('migrate CLI', () => {
-  it('빈 DB에 적용하고, 다시 실행해도 종료 코드 0이며 마이그레이션 기록은 3건이다', async () => {
+  it('빈 DB에 적용하고, 다시 실행해도 종료 코드 0이며 마이그레이션 기록은 4건이다', async () => {
     const entry = distEntry('packages/db/dist/cli/migrate.js');
 
     const first = await runNode(entry, cliEnv(database.postgres.url));
@@ -34,7 +34,7 @@ describe('migrate CLI', () => {
     expect(first.exitCode, first.stderr).toBe(0);
     expect(first.stdout).toContain('migrate: database is up to date');
     expect(second.exitCode, second.stderr).toBe(0);
-    expect(await countRows(database.client.pool, 'drizzle.__drizzle_migrations')).toBe(3);
+    expect(await countRows(database.client.pool, 'drizzle.__drizzle_migrations')).toBe(4);
     const tables = await database.client.pool.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
@@ -144,7 +144,7 @@ describe('CLI .env 처리', () => {
       const result = await runNode(workspace.cliEntry('migrate'), envWithoutDatabaseUrl(), { timeoutMs: 60_000 });
 
       expect(result.exitCode, result.stderr).toBe(0);
-      expect(await countRows(target.client.pool, 'drizzle.__drizzle_migrations')).toBe(3);
+      expect(await countRows(target.client.pool, 'drizzle.__drizzle_migrations')).toBe(4);
     } finally {
       await target.stop();
     }

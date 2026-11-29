@@ -4,10 +4,10 @@
 
 ## 현재 목표
 
-- **M0·M0 보강·공개 저장소 전환 보강 커밋 완료**. **M1 대화 진행 중**: 소유자가 M1 범위와 동작 결정 D1~D16을 확정했고(권장안 전부 수락, PR마다 확인), 7개 PR로 나눠 진행한다. 현재 I1(웹 UI 기반)은 검증 완료·병합 대기. 계획은 아래 "M1 계획".
+- **M0·M0 보강·공개 저장소 전환 보강 커밋 완료**. **M1 대화 진행 중**: 소유자가 M1 범위와 동작 결정 D1~D16을 확정했고(권장안 전부 수락, PR마다 확인), 7개 PR로 나눠 진행한다. I1(웹 UI 기반)은 검증 완료·병합 대기, I2(변경 요청 가드 + 페르소나)는 검증 완료·PR 게시 대기. 계획은 아래 "M1 계획".
 - 커밋: 공개 저장소에는 전체 이력이 **하나의 초기 커밋**으로 합쳐져 게시되었다. M0 / M0 보강 / 공개 준비 단계 구분은 `docs/features`의 기능 기록에만 남아 있다. 해시는 문서에 적지 않는다.
 - 2026-11-29: GitHub 협업 설정(이슈·PR 템플릿, `SECURITY.md`, 브랜치 모델) 완료, 이슈 #1 / PR #2(feature → develop)로 게시, 저장소 설정 적용 완료 ([ADR-021](DECISIONS.md)).
-- 기능 기록: [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md), [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md), [M0 기반](features/2026-11-29-m0-foundation.md), [M0 보강](features/2026-11-29-m0-hardening.md), [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md)
+- 기능 기록: [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md), [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md), [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md), [M0 기반](features/2026-11-29-m0-foundation.md), [M0 보강](features/2026-11-29-m0-hardening.md), [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md)
 
 > **로컬 DB 리셋 필요**: `0001_init`이 초기 M0 구현 이후 재작성되었으므로 기존 로컬 DB 볼륨은 한 번 초기화해야 한다 (`docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`). [RUNBOOK](design/RUNBOOK.md) 참고.
 
@@ -18,7 +18,7 @@
 | M0 기반 | 모노레포, 엄격 TS/ESLint, docker compose(postgres/kafka, kafka-ui는 선택), Drizzle 스키마·마이그레이션, env/설정 zod 검증, models.yaml 로더, api/worker/web 골격, /api/health(Postgres·Kafka·Ollama), Fake 어댑터, Makefile, lefthook, 테마 토글 | typecheck·lint·test 통과, /health 정상, QA 통과 | 완료 (단일 초기 커밋에 포함) |
 | M0 보강 | M0 리뷰 지적 사항 반영 (Host 허용 목록, kafka-ui opt-in, DB 인덱스·제약·트리거, pool 타임아웃, drift 검사 등) | 재검증 통과 | 완료 (단일 초기 커밋에 포함) |
 | 공개 저장소 전환 보강 | 개인 정보 제거, 포트 env화, 루프백 바인딩 고정, 웹 루트 `.env` 단일 로딩, `.gitignore` 강화 ([ADR-020](DECISIONS.md)) | 테스트·코드 리뷰·보안 리뷰 통과, 히스토리 재작성 | 완료 (단일 초기 커밋에 포함) |
-| M1 대화 | 캐릭터·페르소나 CRUD, 세션, Ollama 스트리밍, 취소·재개, 모델 선택. UI 스택 전환 ([ADR-011](DECISIONS.md)) | 끊김·취소 통합 테스트 통과 | 진행 중 (I1 검증 완료, 병합 대기) |
+| M1 대화 | 캐릭터·페르소나 CRUD, 세션, Ollama 스트리밍, 취소·재개, 모델 선택. UI 스택 전환 ([ADR-011](DECISIONS.md)) | 끊김·취소 통합 테스트 통과 | 진행 중 (I1 검증 완료·병합 대기, I2 검증 완료·PR 게시 대기) |
 | M2 분기 | 재생성·수정·분기 전환 UI | 분기 경로 단위 테스트 | 계획 |
 | M3 이벤트 | outbox, Kafka, 멱등 consumer, retry/DLQ, TraceWriter, 디버그 패널 | 중복 이벤트·장애 주입 테스트 | 계획 |
 | M4 기억 | 청크·임베딩, 계층 요약, 사실 추출, 하이브리드 검색, GPU 스케줄러 | eval 기억 회상 기준선 | 계획 |
@@ -34,11 +34,11 @@
 | PR | 범위 | 상태 |
 |---|---|---|
 | I1 web-ui-foundation | Tailwind v4, shadcn 방식 컴포넌트, TanStack Router, 앱 셸, 홈, 플레이스홀더, 404, 상태 페이지 전환, `CLAUDE.md` 병합 규칙 ([기록](features/2026-11-29-m1-web-ui-foundation.md)) | 검증 완료, PR 게시 대기 |
-| I2 mutation-guard-personas | 변경 요청 가드(CSRF 등), `Idempotency-Key` 테이블, 페르소나 | 계획 |
+| I2 mutation-guard-personas | 변경 요청 가드(CSRF 등, [ADR-024](DECISIONS.md)), 페르소나 CRUD(soft delete, 마이그레이션 `0003`, [ADR-025](DECISIONS.md), [ADR-026](DECISIONS.md)), `/settings` 페르소나 UI. `Idempotency-Key` 테이블은 I6으로 이동 ([기록](features/2026-11-29-m1-mutation-guard-personas.md)) | 검증 완료, PR 게시 대기 |
 | I3 character-crud | 캐릭터 CRUD, 버전 발행, 편집기 | 계획 |
 | I4 sessions-models | 세션, 모델 선택 | 계획 |
 | I5 context-builder | 컨텍스트 빌더, 초과 시 오래된 턴 제외 ([ADR-022](DECISIONS.md)) (I4와 병렬 가능) | 계획 |
-| I6 chat-streaming | Ollama 스트리밍 채팅, SSE | 계획 |
+| I6 chat-streaming | Ollama 스트리밍 채팅, SSE, `Idempotency-Key` 저장 테이블(전방 마이그레이션, I2에서 이동) | 계획 |
 | I7 generation-cancel-resume | 취소·재개, 연결 끊김 유예 ([ADR-023](DECISIONS.md)) | 계획 |
 
 ### 문서 모순 (분석에서 발견, 이후 PR에서 해소)
@@ -49,12 +49,13 @@
 | ARCHITECTURE의 한 트랜잭션 서술에 outbox/Safety/lease가 포함되어 있으나 각각 M3/M7/M4 범위다 (M1에서는 해당 없음을 명시해야 함) | I6 |
 | 시퀀스 다이어그램은 `GET /stream`에서 생성을 시작하지만 본문은 `POST`에서 시작한다고 서술 | I6 |
 | 메시지 서브트리 삭제가 M1 태그지만 M1에는 호출하는 곳이 없다 (M2 분기/삭제로 이동 검토) | I3~I6에서 결정 |
-| 스키마 주석이 카드 가져오기를 "M3"으로 적었으나 실제로는 M5 | I2~I3 중 스키마 수정 시 |
+| 스키마 주석이 카드 가져오기를 "M3"으로 적었으나 실제로는 M5 | 해소됨 (I2): `packages/db/src/schema/characters.ts`의 주석을 M5로 수정 |
 | `characters.name`은 버전이 없는 필드인데 `{{char}}`가 불변 프롬프트에 쓰인다 (이름 변경 시 과거 프롬프트 재현 불가) | I3 |
 | API.md의 `PATCH /api/characters/:id` "초안 수정"은 초안 스키마가 없는 것과 모순 | D7로 해소됨: PATCH는 비버전 필드, 내용은 `POST .../versions`. I3에서 API.md 갱신 |
 
 ## 최근 완료
 
+- 2026-11-29: **M1 PR2(I2, 변경 요청 가드 + 페르소나) 검증 완료**. vitest 71 파일 / 1617 테스트, typecheck·lint·db-drift·web build 통과, 코드 리뷰 `No blocking findings`, 보안 리뷰 `No security blockers` (3회차 재검토). 브라우저 QA 회귀 확인 통과(Ready for acceptance). 상세 [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md).
 - 2026-11-29: **M1 PR1(웹 UI 기반) 구현·검증 완료, 병합 대기** (QA `QA passed`, 코드 리뷰 `No blocking findings`, 보안 리뷰 `No security blockers`). 상세 [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md).
 - 2026-11-29: **GitHub 협업 설정 완료** (`make test` 58 파일 / 1141 테스트 통과, 코드 리뷰 `No blocking findings`, 보안 리뷰 `No security blockers`). 상세 [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md).
 - 2026-11-29: **M0 보강 구현·검증·커밋 완료** (typecheck·lint·db-drift 통과, `make test` 56 파일 / 1006 테스트 통과, 코드/보안/DB 리뷰 차단 항목 없음). 상세 [M0 보강](features/2026-11-29-m0-hardening.md).
@@ -67,7 +68,8 @@
 
 0. **소유자**: PR #2 병합(Squash and merge) 후 로컬 동기화 요청. GitHub 저장소 설정(기본 브랜치 `develop`, 병합 방식, rulesets, Private vulnerability reporting)은 적용 완료.
 1. **소유자**: M1 PR1(I1) 확인 후 커밋·PR·병합 요청 (병합은 명시적 요청 시에만 Claude가 수행). LOW 반영 후 `make test` 재실행 결과를 기능 기록에 기입.
-2. **I2** 착수: 변경 요청 가드, `Idempotency-Key` 저장용 테이블(전방 마이그레이션), 페르소나, 아래 M1 후속 항목 처리.
+2. **I2** 마무리: 이슈·PR 게시를 소유자에게 요청. `make migrate`로 `0003` 적용이 필요하다 ([로컬 실행 가이드](design/RUNBOOK.md)).
+3. **I3** 착수 (캐릭터 CRUD). I2 후속 항목은 아래 "I2 후속 작업" 참고.
 
 ## 블로커
 
@@ -81,15 +83,26 @@
 
 | 태그 | 내용 |
 |---|---|
-| M1 | CSRF 방어: 안전하지 않은 메서드는 `Origin`이 허용된 origin이거나 `Sec-Fetch-Site`가 same-origin/none일 때만 허용하고 `Content-Type: application/json`을 요구. 첫 변경 엔드포인트와 함께 추가 |
+| M1 | ~~CSRF 방어~~ **해소됨 (I2, 2026-11-29)**: 변경 요청 가드 구현 ([ADR-024](DECISIONS.md), [API 명세](API.md#변경-요청-가드-m1-i2)) |
 | M1 | 메시지 서브트리 삭제는 단일 재귀 `DELETE`로 하고 `active_leaf_id`를 먼저 옮긴다 (깊은 cascade 재귀 위험) |
 | M1 | SSE/WebSocket은 Fastify 라우팅을 거쳐야 Host 허용 목록 훅이 적용된다 |
-| M1 | `Idempotency-Key` 저장 테이블은 설계 §11에 없어 전방 마이그레이션으로 추가 |
+| M1 | `Idempotency-Key` 저장 테이블은 설계 §11에 없어 전방 마이그레이션으로 추가. **I6로 이동** (I2에서는 도입하지 않음) |
 | LOW | `DATABASE_URL`의 쿼리 파라미터(`options`, `statement_timeout`, `idle_in_transaction_session_timeout`)가 풀 설정을 덮어씀: env 검증에서 거부하거나 문서화 |
 | LOW | `client.int.test.ts`의 ALTER ROLE을 `IN DATABASE lcc_test`로 한정 |
 | M2 | outbox/`processed_events` 보존(retention) 정책, TraceWriter의 23503은 재시도 대신 폐기 |
 | M4 | 세션별 정확 KNN 또는 `hnsw.iterative_scan`, `embed_model`로 필터, 한국어 trigram은 클러스터 ctype `en_US.utf8`에 의존 |
 | 참고 | `vite preview`(`WEB_PREVIEW_PORT`)에서는 `/api`가 지원되지 않는다 (421). api 허용 목록에 preview 포트가 없는 것이 의도다 ([ADR-020](DECISIONS.md)) |
+
+### I2 후속 작업 (I2 리뷰·QA에서 도출)
+
+| 태그 | 내용 |
+|---|---|
+| I4 | 세션 생성 트랜잭션에서 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL`)로 잠가 연결한다. `FOR KEY SHARE`는 soft delete의 `UPDATE`와 충돌하지 않아 부족하다. 세션 생성 대 페르소나 삭제 경쟁 테스트도 추가 ([ADR-026](DECISIONS.md)) |
+| LOW | 예외 필터(`apps/api/src/common/api-exception.filter.ts`)는 DB 에러 로그에 `pgErrorCode`/`constraint`만 남기도록 정리한다. 현재는 `DrizzleQueryError` 전체가 로그에 들어갈 수 있고 여기에는 쿼리 파라미터(사용자 입력)가 포함된다 (보안 리뷰 LOW) |
+| LOW | pino-http 요청 직렬화기는 `host`만 정제한다. `origin`/`sec-fetch-site` 헤더는 원문이 요청 로그에 남으므로 `sanitizeHeaderForLog` 적용을 검토한다 (가드의 거부 로그는 이미 정제함) |
+| I4 | 삭제 대화상자의 "대화 N개" 문구(N>0)는 대화를 만들 수 없어 브라우저로 확인하지 못했다. 세션 생성이 가능해지면 QA에서 확인한다 |
+| M7 | soft delete된 페르소나의 물리 삭제는 Purger가 담당한다 ([데이터 모델](DATA_MODEL.md)) |
+| 참고 | D6: 페르소나를 수정하면 그 페르소나를 쓰는 세션의 이후 턴에 영향이 있다 (고정은 참조 기준, 불변 버전이 아님). [REQUIREMENTS](REQUIREMENTS.md#m1-동작-결정) |
 
 ### 기타
 
@@ -114,6 +127,9 @@
 | 2026-11-29 | code-reviewer / security-reviewer / db-reviewer (M0 보강, 2라운드) | `No blocking findings` / `No security blockers` (최종 0건) / `No DB blockers` |
 | 2026-11-29 | M0 기반: `make test` 49 파일 / 712 테스트, 브라우저 QA 1차 `Not ready` → 수정 후 `QA passed` | 통과 (커밋됨) |
 | 2026-11-29 | mflux 0.24.0 `mflux-generate-flux2 --model flux2-klein-4b --quantize 4` 768×768 4단계 (참고/검증 환경: M1 Pro) | 33~37초, 품질 양호 (상세는 [이미지 생성](design/IMAGE_GENERATION.md)) |
+| 2026-11-29 | M1 I2 1회차: `make test` | 71 파일 / 1587 테스트 통과, typecheck·lint·`make db-drift`·web build 통과. 브라우저 QA 기능 통과, 결함 D1(MEDIUM)·D2(LOW)·D3(LOW) 발견 |
+| 2026-11-29 | M1 I2 2회차: `make test` / 리뷰 | 71 / 1598 통과. QA 재확인 D1~D3 통과(Ready for acceptance). 코드 `No blocking findings`(LOW 1), 보안 `No security blockers`(LOW 1), DB `No DB blockers`(LOW 1) |
+| 2026-11-29 | M1 I2 3회차: vitest / typecheck / lint / `make db-drift` / web build | 71 파일 / 1617 테스트, 나머지 모두 통과. 코드 재검토 `No blocking findings`, 보안 재검토 `No security blockers`. 브라우저 QA 회귀 확인 통과 ([기록](features/2026-11-29-m1-mutation-guard-personas.md)) |
 
 ## 미해결 질문
 

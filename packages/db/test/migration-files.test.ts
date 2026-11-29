@@ -18,6 +18,18 @@ const JournalEntrySchema = z.object({
 });
 type JournalEntry = z.infer<typeof JournalEntrySchema>;
 
+// 0003 스냅샷에서 personas 테이블 부분만 검사한다
+const PersonasSnapshotSchema = z.object({
+  tables: z.record(
+    z.string(),
+    z.object({
+      columns: z.record(z.string(), z.object({ type: z.string(), notNull: z.boolean() })),
+      indexes: z.record(z.string(), z.unknown()),
+      checkConstraints: z.record(z.string(), z.object({ value: z.string() })),
+    }),
+  ),
+});
+
 interface Snapshot {
   readonly id: string;
   readonly prevId: string;
@@ -57,9 +69,14 @@ function readSql(tag: string): string {
 describe('마이그레이션 저널', () => {
   const entries = readJournal();
 
-  it('0000, 0001, 0002 세 건이 순서대로 있고 idx가 0부터 이어진다', () => {
-    expect(entries.map((entry) => entry.tag)).toEqual(['0000_extensions', '0001_init', '0002_character_versions_guard']);
-    expect(entries.map((entry) => entry.idx)).toEqual([0, 1, 2]);
+  it('0000~0003 네 건이 순서대로 있고 idx가 0부터 이어진다', () => {
+    expect(entries.map((entry) => entry.tag)).toEqual([
+      '0000_extensions',
+      '0001_init',
+      '0002_character_versions_guard',
+      '0003_personas_soft_delete',
+    ]);
+    expect(entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3]);
   });
 
   it('when(생성 시각)은 엄격히 증가한다 (drizzle은 when 순서로 적용 여부를 판단한다)', () => {
@@ -94,8 +111,19 @@ describe('마이그레이션 스냅샷', () => {
     expect(new Set(snapshots.map((snapshot) => snapshot.id)).size).toBe(snapshots.length);
   });
 
-  it('0001 스냅샷에는 characters_current_version_id_idx가 있고 0002 스냅샷에도 그대로 유지된다', () => {
-    for (const prefix of ['0001', '0002']) {
+  it('0003 스냅샷의 personas에는 deleted_at 컬럼, 목록 인덱스, CHECK 제약이 있고 기본 유니크 인덱스는 유지된다', () => {
+    const snapshot = PersonasSnapshotSchema.parse(readJson(path.join(META_DIR, '0003_snapshot.json')));
+    const personas = snapshot.tables['public.personas'];
+
+    expect(personas?.columns['deleted_at']).toMatchObject({ type: 'timestamp with time zone', notNull: false });
+    expect(Object.keys(personas?.indexes ?? {}).sort()).toEqual(['personas_owner_created_idx', 'personas_owner_default_uq']);
+    expect(personas?.checkConstraints['personas_deleted_not_default_check']?.value).toBe(
+      '"personas"."deleted_at" IS NULL OR NOT "personas"."is_default"',
+    );
+  });
+
+  it('0001 스냅샷에는 characters_current_version_id_idx가 있고 0002, 0003 스냅샷에도 그대로 유지된다', () => {
+    for (const prefix of ['0001', '0002', '0003']) {
       const snapshot = readJson(path.join(META_DIR, `${prefix}_snapshot.json`));
       const serialized = JSON.stringify(snapshot);
       expect(serialized, prefix).toContain('characters_current_version_id_idx');
@@ -108,6 +136,37 @@ describe('0001_init.sql', () => {
     expect(readSql('0001_init')).toMatch(
       /CREATE INDEX "characters_current_version_id_idx" ON "characters" USING btree \("current_version_id"\)/,
     );
+  });
+});
+
+describe('0003_personas_soft_delete.sql', () => {
+  const sql = readSql('0003_personas_soft_delete');
+
+  it('deleted_at 컬럼을 NULL 허용 timestamptz로 추가한다', () => {
+    expect(sql).toContain('ALTER TABLE "personas" ADD COLUMN "deleted_at" timestamp with time zone;');
+    expect(sql).not.toMatch(/"deleted_at" timestamp with time zone (NOT NULL|DEFAULT)/);
+  });
+
+  it('목록용 부분 인덱스는 (owner_id, created_at, id) btree이고 삭제되지 않은 행만 담는다', () => {
+    expect(sql).toContain(
+      'CREATE INDEX "personas_owner_created_idx" ON "personas" USING btree ("owner_id","created_at","id") WHERE "personas"."deleted_at" IS NULL;',
+    );
+  });
+
+  it('삭제된 페르소나는 기본일 수 없다는 CHECK 제약을 추가한다', () => {
+    expect(sql).toContain(
+      'ALTER TABLE "personas" ADD CONSTRAINT "personas_deleted_not_default_check" CHECK ("personas"."deleted_at" IS NULL OR NOT "personas"."is_default");',
+    );
+  });
+
+  it('기존 기본 페르소나 유니크 인덱스와 다른 테이블은 건드리지 않는다 (DROP/다른 ALTER 없음)', () => {
+    expect(sql).not.toMatch(/\bDROP\b/);
+    expect(sql).not.toContain('personas_owner_default_uq');
+    expect(sql.match(/ALTER TABLE "(\w+)"/g)?.every((statement) => statement === 'ALTER TABLE "personas"')).toBe(true);
+  });
+
+  it('문장 사이에 statement-breakpoint가 있다 (문장별 실행)', () => {
+    expect(sql.match(/--> statement-breakpoint/g)).toHaveLength(2);
   });
 });
 

@@ -194,7 +194,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 ## ADR-019: 사전 릴리스 동안 `0001_init`은 재생성한다
 
 - 날짜: 2026-11-29
-- 상태: 유효
+- 상태: 대체됨 (2026-11-29, [ADR-026](#adr-026-페르소나-삭제는-soft-delete-마이그레이션-0003-옵션-b)): M1 I2에서 첫 전방 마이그레이션 `0003`을 도입하면서 이 정책은 종료되었다. `0001`은 더 이상 재생성하지 않는다.
 - 배경: M0 보강에서 FK 인덱스, 복합 FK, CHECK를 반영해야 하는데 사용자 데이터가 없는 사전 릴리스 단계다. 전방 수정 마이그레이션을 쌓으면 초기 스키마가 불필요하게 분산된다.
 - 결정: 사용자 데이터가 생기기 전까지는 `0001_init`을 스키마에서 재생성해 정리한다 (생성된 SQL을 직접 고치지 않고 스키마를 고쳐 재생성). 단 이미 적용한 로컬 볼륨은 한 번 리셋해야 한다. 이후(실제 데이터 도입 후)는 전방 수정 마이그레이션만 쓴다. 트리거처럼 스키마로 표현되지 않는 것은 `--custom` 마이그레이션(`0002`)으로 추가한다.
 - 검토한 대안: `0002`에 인덱스·제약을 전방 수정으로 추가.
@@ -252,3 +252,33 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 검토한 대안: 연결 끊김 즉시 중단(새로고침·일시적 끊김에도 생성이 날아감), 끊겨도 끝까지 생성(GPU 낭비, 취소 불가).
 - 선택 이유: 재개를 가능하게 하면서도 아무도 보지 않는 생성이 무기한 GPU를 쓰지 않는다.
 - 영향: 필수 통합 테스트는 "구독자 0 + 유예 시간 경과 → Ollama 스트림 중단 + 부분 저장"으로 구체화한다. 유예 시간 env 변수는 구현 PR(I6/I7)에서 추가하고 `.env.example`·문서에 반영한다. ARCHITECTURE/TESTING의 해당 서술은 해당 PR에서 이 ADR 기준으로 정리한다. 상세 계획은 [PROJECT_STATUS](PROJECT_STATUS.md)의 M1 계획 참고.
+
+## ADR-024: 변경 요청 가드 (CSRF 방어)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 첫 변경 엔드포인트(`/api/personas`)가 생기면서 [M0 보강 리뷰의 후속 항목](PROJECT_STATUS.md)이던 CSRF 방어가 필요해졌다. 서버는 로컬 사용자 하나로 동작하고 인증/쿠키가 없으므로, 악성 웹 페이지가 브라우저를 통해 `127.0.0.1`의 api로 교차 출처 요청을 보내는 것(form/text 단순 요청 포함)을 막아야 한다.
+- 결정: `apps/api/src/common/mutation-guard.ts`를 Host 허용 목록 훅 바로 다음에 `onRequest` 훅으로 등록한다 (순서 421 → 403/415 → 라우팅). `GET`/`HEAD`/`OPTIONS` 외 모든 메서드, 모든 경로에 적용한다. (1) `Origin`이 있으면 `http://` + `allowedHosts` 항목과 대소문자 무시 정확 일치해야 한다 (`Sec-Fetch-Site`는 보지 않음). (2) `Origin`이 없으면 `Sec-Fetch-Site`가 `same-origin`/`none`일 때만 통과 (헤더 없는 `curl` 거부). (3) 본문이 있으면 미디어 타입이 `application/json`이어야 한다 (아니면 415). 본문이 없으면 `Content-Type`을 요구하지 않으며, 본문 없이 `Content-Type: application/json`을 보내면 Fastify가 400으로 거부한다 (클라이언트 계약). 허용 출처는 `allowedHosts`에서 파생하므로 `.env`/`ServerEnv`는 바뀌지 않는다. 에러 코드 `FORBIDDEN`, `UNSUPPORTED_MEDIA_TYPE`, `NOT_FOUND`, `CONFLICT`를 `@lcc/shared`의 `API_ERROR_CODES`에 추가한다.
+- 검토한 대안: 승인된 계획에 별도 대안 기록 없음. 허용 출처를 새 환경 변수로 받는 대신 `allowedHosts`에서 파생하는 방식을 택했다 (`.env`/`ServerEnv` 변경 없음).
+- 선택 이유: 라우팅 전에 훅에서 판정하면 경로 접두사 정규화로 우회할 수 없고, 거부된 요청은 본문 파싱과 DB 접근 전에 끝난다. `Origin`/`Sec-Fetch-Site`와 JSON `Content-Type` 요구의 조합으로 form/text 단순 요청을 막는다.
+- 영향: `curl` 등 직접 호출은 `Origin` 헤더를 명시해야 한다 ([API 명세](API.md#변경-요청-가드-m1-i2), [로컬 실행 가이드](design/RUNBOOK.md)). 존재하지 않는 경로의 변경 요청은 404가 아니라 403/415를 먼저 받는다. 웹 클라이언트는 본문이 있을 때만 `Content-Type`을 보낸다. [아키텍처](ARCHITECTURE.md), [기능 기록](features/2026-11-29-m1-mutation-guard-personas.md).
+
+## ADR-025: 저장소는 `@lcc/db`에 두고, 기본 유일성은 owner 행 잠금으로 직렬화한다
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 페르소나 CRUD를 위해 저장소 계층이 필요하다. `@lcc/core`는 포트 18개로 고정되어 있고 아키텍처 테스트가 이를 검사한다. 또 "기본 페르소나 1개" 불변식은 `personas_owner_default_uq` 부분 유니크 인덱스가 있지만, 동시에 여러 요청이 기본을 켜면 23505 위반이 날 수 있다.
+- 결정: (1) Drizzle 기반 저장소는 `@lcc/db`의 `packages/db/src/repositories/`에 두고 `@lcc/db`에서 export한다. 새 core 포트를 만들지 않는다. 저장소는 owner를 `UserId`로 명시적으로 받고, 예상된 실패는 `Result`(`not_found`, `conflict`)로 돌려준다. api는 DI 토큰 `PERSONA_REPOSITORY`(`DB_CLIENT`에서 생성)와 `CURRENT_USER`(`LOCAL_USER_ID`)를 쓴다. (2) 기본 페르소나를 켜는 쓰기는 트랜잭션 시작 시 owner의 `users` 행을 `FOR NO KEY UPDATE`로 잠가 직렬화한다. `READ COMMITTED`를 전제로 한다. 인덱스 위반(23505, `personas_owner_default_uq`)은 방어적으로 409 `CONFLICT`로 바꾼다. CHECK 위반(23514)과 FK 위반(23503)은 변환하지 않고 500으로 둔다.
+- 검토한 대안: `@lcc/core`에 새 포트를 추가하는 방식 (포트 18개를 아키텍처 테스트가 검사하므로 채택하지 않음).
+- 선택 이유: 20개 병렬 기본 설정이 500 없이 정확히 1개의 기본을 남기는 것이 수락 기준(AC2.4)이며, owner 행 잠금이 이를 직렬화한다. 저장소를 `@lcc/db`에 두면 testcontainers 통합 테스트로 DB 동작을 직접 검증할 수 있다.
+- 영향: 이후 저장소(캐릭터, 세션)도 같은 위치·패턴을 따른다. 격리 수준을 올리면 이 직렬화를 다시 검토해야 한다. [아키텍처](ARCHITECTURE.md), [데이터 모델](DATA_MODEL.md).
+
+## ADR-026: 페르소나 삭제는 soft delete (마이그레이션 `0003`, 옵션 B)
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 계획은 페르소나 하드 삭제였으나, 소유자가 [D11](REQUIREMENTS.md#m1-동작-결정)(소프트 삭제, 즉시 숨김, 복원 없음)에 맞춰 soft delete로 바꾸라고 결정했다 (소유자 승인). soft delete는 행을 지우지 않으므로 `chat_sessions.persona_id`의 FK `ON DELETE SET NULL`이 동작하지 않는다.
+- 결정: `0003_personas_soft_delete`(drizzle-kit 생성, 전방 전용)로 `personas.deleted_at`, 부분 인덱스 `personas_owner_created_idx`, CHECK `personas_deleted_not_default_check`(삭제됨 → 기본 아님)를 추가한다. **옵션 B**: 기존 부분 유니크 인덱스 `personas_owner_default_uq`는 유지하고 CHECK를 함께 둔다 (인덱스를 활성 행으로 한정해 다시 만들지 않는다). 삭제는 한 트랜잭션에서 `deleted_at` 설정 + `is_default=false` + 이 페르소나를 쓰던 `chat_sessions.persona_id`(삭제된 대화 포함)를 앱이 `NULL`로 만든다. 삭제된 페르소나에 대한 `PATCH`/`DELETE`는 404, 목록에서는 제외되며 복원은 없다. **I4 요구사항**: 세션 생성 트랜잭션에서 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL` 조건)로 잠그고 연결해야 한다. `FOR KEY SHARE`는 soft delete의 `UPDATE`(키 컬럼을 바꾸지 않음)와 충돌하지 않아 충분하지 않다.
+- 검토한 대안: 하드 삭제(원래 계획, D11과 불일치), 옵션 A(소유자 승인 시 옵션 B와 비교해 B 선택. 인덱스 `personas_owner_default_uq`를 바꾸는 방식).
+- 선택 이유: 옵션 B는 기존 인덱스를 유지하고 컬럼·인덱스·CHECK만 추가해 마이그레이션이 단순하며, CHECK가 "삭제된 기본 페르소나"를 DB 수준에서 막는다. 세션 연결 해제는 같은 트랜잭션에서 앱이 수행해 동작이 명시적이다.
+- 영향: `0001` 재생성 정책이 끝난다 ([ADR-019](#adr-019-사전-릴리스-동안-0001_init은-재생성한다) 대체됨). 로컬 롤백은 수동이며 되돌리면 soft delete된 페르소나가 비기본으로 되살아난다 ([데이터 모델](DATA_MODEL.md)). 물리 삭제는 M7 Purger가 담당한다. I4는 위 `FOR SHARE` 요구와 경쟁 테스트를 구현해야 한다. [기능 기록](features/2026-11-29-m1-mutation-guard-personas.md).

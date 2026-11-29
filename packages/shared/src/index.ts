@@ -5,5 +5,6 @@ export * from './enums.js';
 export * from './events/index.js';
 export * from './health.js';
 export * from './ids.js';
+export * from './personas.js';
 export * from './result.js';
 export * from './settings.js';

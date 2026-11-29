@@ -1,0 +1,3 @@
+ALTER TABLE "personas" ADD COLUMN "deleted_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "personas_owner_created_idx" ON "personas" USING btree ("owner_id","created_at","id") WHERE "personas"."deleted_at" IS NULL;--> statement-breakpoint
+ALTER TABLE "personas" ADD CONSTRAINT "personas_deleted_not_default_check" CHECK ("personas"."deleted_at" IS NULL OR NOT "personas"."is_default");

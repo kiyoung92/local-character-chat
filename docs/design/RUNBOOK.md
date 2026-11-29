@@ -17,7 +17,7 @@ make setup     # (참고: .env.example의 DB 사용자·비밀번호는 example_
                # 의존성 설치(frozen lockfile), .env 생성(없을 때만), ollama pull(qwen3:8b, bge-m3, 없을 때만),
                # uv sync --locked (tools/image-gen, SKIP_IMAGE_GEN=1이면 생략), pnpm build, lefthook 설치
 make up        # docker compose up -d --wait (postgres, kafka가 healthy가 될 때까지 대기. kafka-ui는 띄우지 않음)
-make migrate   # 마이그레이션 적용 (멱등)
+make migrate   # 마이그레이션 적용 (멱등). M1 I2의 0003(personas.deleted_at 등)도 이 명령으로 적용한다
 make seed      # local 사용자 시드 (멱등)
 make topics    # Kafka 토픽 28개 생성 (멱등, 이미 있으면 0개 생성)
 make dev       # up -> build -> tsc watch + api + worker + web
@@ -28,6 +28,16 @@ make dev       # up -> build -> tsc watch + api + worker + web
 - 접속 (기본 포트): web `http://127.0.0.1:5173` (홈), 상태 화면 `http://127.0.0.1:5173/status` (M1 PR1부터 상태 화면은 `/status`), api 헬스 `http://127.0.0.1:3000/api/health` (web 프록시 경유도 가능: `http://127.0.0.1:5173/api/health`), kafka-ui는 선택 사항이며 `make kafka-ui` 후 `http://127.0.0.1:18080`.
 - api는 Host 헤더 허용 목록을 적용한다: 브라우저는 `http://127.0.0.1:5173` 또는 `http://localhost:5173`으로 접속한다. 그 외 Host(예: LAN IP, 임의 도메인)로 api를 직접 호출하면 421 `MISDIRECTED_REQUEST`. `API_PORT`/`WEB_DEV_PORT`를 바꾸면 api 허용 목록과 Vite dev 서버 포트·프록시 대상이 함께 바뀐다 (`apps/web/vite.config.ts`가 루트 `.env`와 `process.env`에서 같은 값을 읽는다). `API_HOST`를 루프백이 아닌 값으로 두면 api가 경고를 남긴다.
 - Ollama가 꺼져 있으면 api는 계속 동작하며 헬스가 `degraded`로 표시된다. `make check-prereqs`는 Ollama 서버 실행 여부도 확인하며, 꺼져 있으면 `make setup`의 `ollama pull`은 실패한다.
+
+## API 직접 호출 (`curl`)
+
+`GET` 요청(예: `/api/health`, `/api/personas`)은 헤더 없이 호출할 수 있다. `POST`/`PUT`/`PATCH`/`DELETE`는 변경 요청 가드(CSRF 방어, M1 I2)가 `Origin` 없는 요청을 거부하므로 `Origin: http://127.0.0.1:<WEB_DEV_PORT>`(기본 포트 5173)를 직접 붙인다. 본문이 있으면 `Content-Type: application/json`, 본문이 없는 `DELETE`는 `Content-Type`을 보내지 않는다 (규칙과 예시는 [API 명세](../API.md#변경-요청-가드-m1-i2), [ADR-024](../DECISIONS.md)).
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/api/personas \
+  -H 'Origin: http://127.0.0.1:<WEB_DEV_PORT>' -H 'Content-Type: application/json' \
+  -d '{"name":"예시 페르소나"}'
+```
 
 ## 검증 명령
 
@@ -46,6 +56,7 @@ make image-test PROMPT="anime girl avatar"   # 선택, 무거움 (아래)
 ## 인프라 운영
 
 - kafka-ui 기동: `make kafka-ui` (compose 프로필 `tools`, `restart: "no"`, 인증 없음, `127.0.0.1:18080`). 사용 후 `make down`으로 함께 중지된다 ([ADR-017](../DECISIONS.md)).
+- **`docker compose down -v`는 페르소나를 포함한 모든 로컬 DB 데이터를 삭제한다** (soft delete된 행 포함). 이후 `make up && make migrate && make seed && make topics`로 다시 구성한다.
 - 중지: `make down` (`docker compose --profile tools down`, 볼륨 유지). 데이터까지 지우려면 `docker compose down -v`를 수동으로 실행한다 (로컬 DB·Kafka 데이터 삭제, 의도적일 때만).
 - 컨테이너 이름: `lcc-postgres-1`, `lcc-kafka-1`, `lcc-kafka-ui-1`. 모든 포트는 `127.0.0.1` 바인딩.
 - 메모리 제한: postgres 512m, kafka 1g (JVM 힙 `-Xmx512m`), kafka-ui 512m (`-Xmx256m`).

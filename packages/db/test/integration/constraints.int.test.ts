@@ -195,6 +195,37 @@ describe('대표 아바타 부분 유니크', () => {
     expect(await sqlState(insertPersona('b', true))).toBe(PG_CODE.uniqueViolation);
     expect(await sqlState(insertPersona('c', false))).toBeUndefined();
   });
+
+  it('삭제된 페르소나는 기본일 수 없다 (personas_deleted_not_default_check, 23514)', async () => {
+    const userId = await insertUser(pool());
+
+    const insertDeletedDefault = await pgFailure(() =>
+      pool().query('INSERT INTO personas (owner_id, name, is_default, deleted_at) VALUES ($1, $2, true, now())', [userId, 'a']),
+    );
+    expect(insertDeletedDefault?.code).toBe(PG_CODE.checkViolation);
+    expect(insertDeletedDefault?.constraint).toBe('personas_deleted_not_default_check');
+
+    // 기본 페르소나를 soft delete하려면 is_default를 함께 내려야 한다
+    const defaultId = await pool().query<{ id: string }>(
+      "INSERT INTO personas (owner_id, name, is_default) VALUES ($1, 'b', true) RETURNING id",
+      [userId],
+    );
+    const id = defaultId.rows[0]?.id;
+    const deleteOnly = await pgFailure(() => pool().query('UPDATE personas SET deleted_at = now() WHERE id = $1', [id]));
+    expect(deleteOnly?.code).toBe(PG_CODE.checkViolation);
+    expect(deleteOnly?.constraint).toBe('personas_deleted_not_default_check');
+    expect(await sqlState(() => pool().query('UPDATE personas SET deleted_at = now(), is_default = false WHERE id = $1', [id]))).toBeUndefined();
+  });
+
+  it('삭제된 페르소나는 기본 유니크 슬롯을 차지하지 않고, 삭제되지 않은 기본이 따로 있어도 삭제된 비기본 행을 만들 수 있다', async () => {
+    const userId = await insertUser(pool());
+
+    expect(await sqlState(() => pool().query("INSERT INTO personas (owner_id, name, is_default) VALUES ($1, 'a', true)", [userId]))).toBeUndefined();
+    expect(
+      await sqlState(() => pool().query("INSERT INTO personas (owner_id, name, is_default, deleted_at) VALUES ($1, 'b', false, now())", [userId])),
+    ).toBeUndefined();
+    expect(await countRows(pool(), 'personas', 'deleted_at IS NOT NULL')).toBe(1);
+  });
 });
 
 describe('열거형 CHECK 제약 (text + CHECK)', () => {
