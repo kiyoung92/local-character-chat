@@ -211,3 +211,18 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 검토한 대안: Vite `loadEnv`/`envDir` 사용 (`NODE_ENV` 오염으로 배제), preview 프록시에 `changeOrigin: true`/`allowedHosts` 완화 (DNS rebinding 방어 약화로 배제), 바인드 주소 env화 (실수로 외부 노출될 수 있어 배제), 고정 포트 유지.
 - 선택 이유: 포트 충돌을 사용자가 `.env` 한 곳에서 해결할 수 있고, web과 api가 같은 값을 읽어 수동 일치 제약이 사라진다. 바인딩을 고정해 설정 실수로 인한 외부 노출을 막는다.
 - 영향: 이미 초기화된 Postgres 볼륨은 기존 사용자·비밀번호를 유지하므로 기존 `.env` 값을 유지하거나 `docker compose down -v`(로컬 DB·Kafka 데이터 삭제)로 재초기화해야 한다. `.env.example`과 문서의 환경 변수 목록에 `POSTGRES_HOST_PORT`, `KAFKA_HOST_PORT`, `KAFKA_UI_HOST_PORT`, `WEB_PREVIEW_PORT` 추가. ADR-009의 포트는 기본값이 되었고, ADR-016의 "WEB_DEV_PORT는 vite 하드코딩과 일치" 제약은 대체됨. [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md), [로컬 실행 가이드](design/RUNBOOK.md).
+
+## ADR-021: 브랜치 모델(main/develop/feature), 초안 먼저 게시 방식, develop 기본 브랜치
+
+- 날짜: 2026-11-29
+- 상태: 유효
+- 배경: 공개 저장소 협업을 위해 브랜치·병합·이슈/PR 작성 규칙이 필요하다. GitHub의 닫기 키워드(`Closes #N`)는 기본 브랜치를 대상으로 하는 PR에서만 이슈를 닫는다. 또한 에이전트가 외부에 보이는 쓰기 작업을 임의로 수행하지 않아야 한다.
+- 결정:
+  1. 브랜치: `main`(릴리스됨), `develop`(통합, GitHub 기본 브랜치), `feature/<short-title>`.
+  2. 병합: feature → develop은 Squash and merge, develop → main은 Create a merge commit. 병합은 소유자가 수행한다.
+  3. 이슈·PR 본문은 Claude가 루트 `/.drafts/`(gitignore)에 초안으로 작성한다. git push와 `gh` 쓰기 작업은 사용자의 명시적 요청이 있을 때만 수행한다 (소유자 결정 "B").
+  4. 병합 후 로컬 동기화와 squash 병합 브랜치 삭제는 MERGED 상태와 `headRefOid`를 확인한 뒤에만 한다.
+  5. 소유자가 저장소에서 설정할 항목(기본 브랜치, squash 기본 메시지, 브랜치별 병합 방식 rulesets, Private vulnerability reporting, 브랜치 보호)은 `CLAUDE.md`에 체크리스트로 둔다.
+- 검토한 대안: `main`을 기본 브랜치로 두는 단일 흐름(`Closes #N`이 feature PR에서 동작하지 않음), 에이전트가 직접 게시(공개 저장소에 대한 의도치 않은 쓰기 위험).
+- 선택 이유: `develop`을 기본 브랜치로 두면 feature PR의 닫기 키워드가 동작한다. 초안 먼저 방식은 공개 전에 소유자가 내용을 확인하게 한다.
+- 영향: [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md). 소유자 설정은 저장소 생성 후 수행해야 한다.
