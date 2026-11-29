@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> M0 보강 기준 실제 구성이다. `make test` 결과: **58 파일 / 1103 테스트 통과** (공개 저장소 전환 보강 2회차 기준, M0 보강 시점은 56 / 1006) (단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사 포함, 2026-11-29. M0 시점은 49 / 712). `make typecheck`, `make lint`, `make db-drift`도 통과. E2E와 eval은 아직 없다. 브라우저 QA는 M0 보강에서 재실행하지 않았다 (UI 변경 없음).
+> M0 보강 기준 실제 구성이다. `make test` 결과: **58 파일 / 1141 테스트 통과** (GitHub 협업 설정 기준, 공개 저장소 전환 보강 시점은 58 / 1103, M0 보강 시점은 56 / 1006) (단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사 포함, 2026-11-29. M0 시점은 49 / 712). `make typecheck`, `make lint`, `make db-drift`도 통과. E2E와 eval은 아직 없다. 브라우저 QA는 M0 보강에서 재실행하지 않았다 (UI 변경 없음).
 
 ## 테스트 종류와 도구
 
@@ -43,7 +43,7 @@
 
 ### 정적 인프라 테스트 (M0 보강)
 
-`packages/testing/test/infra-config.test.ts`는 설정 파일을 직접 읽어 보안 불변식을 지킨다: `server.allowedHosts: true` 금지(DNS rebinding 방어), Vite 프록시 `changeOrigin: false`, kafka-ui의 `tools` 프로필·`restart: "no"`, `.gitignore`의 `/data/`, Makefile(`make -n`)의 `PROMPT` 처리. `packages/db/test/migration-files.test.ts`는 `0000`~`0002` 순서·저널·스냅샷과 `characters_current_version_id_idx` 유지 등을 검사한다. 스키마와 마이그레이션 일치는 `make db-drift`로 별도 확인한다.
+`packages/testing/test/infra-config.test.ts`는 설정 파일을 직접 읽어 보안 불변식을 지킨다: `server.allowedHosts: true` 금지(DNS rebinding 방어), Vite 프록시 `changeOrigin: false`, kafka-ui의 `tools` 프로필·`restart: "no"`, `.gitignore`의 `/data/`와 비밀·초안 경로(`git check-ignore` 케이스), `.github/` 템플릿 구조·기본 브랜치 선언·상대 링크 금지, `.github/`·`SECURITY.md`·`CLAUDE.md`의 개인 정보 스캔, Makefile(`make -n`)의 `PROMPT` 처리. `packages/db/test/migration-files.test.ts`는 `0000`~`0002` 순서·저널·스냅샷과 `characters_current_version_id_idx` 유지 등을 검사한다. 스키마와 마이그레이션 일치는 `make db-drift`로 별도 확인한다.
 
 ### 마일스톤별 필수 테스트 (완료 기준)
 

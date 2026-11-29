@@ -107,7 +107,7 @@ pnpm 11 설정 (`pnpm-workspace.yaml`):
 | 개발 서버 | `make dev` (up → build → tsc watch + api + worker + web). api `http://127.0.0.1:3000`, web `http://127.0.0.1:5173` | 검증됨 |
 | 타입체크 | `make typecheck` (`pnpm typecheck`: `tsc -b` + 패키지별 typecheck + 루트 tsconfig) | 통과 |
 | 린트 | `make lint` (`eslint . --max-warnings 0`) | 통과 |
-| 전체 테스트 | `make test` (typecheck → lint → `vitest run`) | 통과: 56 파일 / 1006 테스트 (M0 보강 후, 2026-11-29) |
+| 전체 테스트 | `make test` (typecheck → lint → `vitest run`) | 통과: 58 파일 / 1141 테스트 (GitHub 협업 설정 후, 2026-11-29) |
 | 단위 테스트만 | `make test-unit` (`vitest run --exclude "**/*.int.test.ts"`) | 검증됨 |
 | E2E | `make e2e` (M1 이후 Playwright 예정, 현재 안내 메시지만 출력하고 종료 코드 0) | 검증됨 (플레이스홀더) |
 | 이미지 수동 테스트 | `make image-test PROMPT="..."` (mflux 서브프로세스. 최초 실행 시 모델 약 17GB 다운로드, 약 8GB RAM) | 단위 테스트만 검증, 실제 생성은 수동·선택 |
@@ -159,6 +159,9 @@ local-character-chat/
 - env/설정 검증 실패 시 변수 이름과 문제만 출력하고 **값은 절대 출력하지 않는다** (종료 코드 1).
 - 커밋 훅(lefthook pre-commit: `pnpm typecheck` → eslint `--max-warnings 0` on staged)과 `make test` 첫 단계(typecheck + lint)로 강제한다.
 - 테스트 파일 명명 규칙은 [테스트 전략](TESTING.md) 참고.
+- 브랜치 모델: `main`(릴리스) / `develop`(통합, GitHub 기본 브랜치) / `feature/<short-title>`. feature → develop은 Squash and merge, develop → main은 Create a merge commit, 병합은 소유자가 한다 ([ADR-021](DECISIONS.md)).
+- GitHub 템플릿: `.github/ISSUE_TEMPLATE/`(feature, bug, task, 빈 이슈 비활성화), `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/release.md`. 한국어, 템플릿 내 상대 링크 금지. 취약점 신고는 `SECURITY.md`(비공개 신고 전용).
+- 이슈·PR 초안은 루트 `/.drafts/`(gitignore)에 쓰고, push·`gh` 쓰기는 사용자가 명시적으로 요청할 때만 한다. 상세는 `CLAUDE.md`.
 
 ## 환경 변수
 

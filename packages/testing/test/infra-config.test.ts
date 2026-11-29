@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -326,7 +327,7 @@ describe('.gitignore', () => {
   }
 
   it('git check-ignore: 비밀/개인 파일은 무시한다', () => {
-    for (const file of ['.env', '.env.local', '.env.production', '.envrc', 'foo.pem', 'sub/dir/server.key', 'cert.p12', 'cert.pfx', '.env.development', 'apps/web/.env.local', '.claude/settings.local.json', '.idea/workspace.xml', '.vscode/settings.json', '.cache/x', 'tools/image-gen/.cache/x', 'models--org--name/blob', 'cache/huggingface/hub/x']) {
+    for (const file of ['.env', '.env.local', '.env.production', '.envrc', 'foo.pem', 'sub/dir/server.key', 'cert.p12', 'cert.pfx', '.env.development', 'apps/web/.env.local', '.claude/settings.local.json', '.idea/workspace.xml', '.vscode/settings.json', '.npmrc', 'apps/web/.npmrc', '.yarnrc.yml', 'id_rsa', 'id_rsa.pub', 'keys/id_ed25519', 'keys/id_ed25519.pub', 'id_ecdsa', '.cache/x', 'tools/image-gen/.cache/x', 'models--org--name/blob', 'cache/huggingface/hub/x']) {
       expect(isIgnored(file), file).toBe(true);
     }
   });
@@ -347,6 +348,26 @@ describe('.gitignore', () => {
 
   it('git check-ignore: 이름이 비슷한 소스 파일은 무시하지 않는다', () => {
     for (const file of ['packages/adapters/src/huggingface/index.ts', 'apps/web/src/.cache/x.ts', 'vite.config.local.ts', 'apps/web/vite.config.local.ts']) {
+      expect(isIgnored(file), file).toBe(false);
+    }
+  });
+
+  // 이슈·PR 본문 초안은 루트의 /.drafts/에만 둔다 (CLAUDE.md 참고)
+  it('/.drafts/는 루트 고정 패턴으로 선언한다 (하위 경로의 .drafts는 무시하지 않는다)', () => {
+    expect(lines).toContain('/.drafts/');
+    expect(lines).not.toContain('.drafts/');
+    expect(lines).not.toContain('.drafts');
+    expect(lines).not.toContain('**/.drafts/');
+  });
+
+  it('git check-ignore: 루트의 .drafts 초안 파일은 무시한다', () => {
+    for (const file of ['.drafts/issue-example.md', '.drafts/pr-example.md', '.drafts/release-example.md']) {
+      expect(isIgnored(file), file).toBe(true);
+    }
+  });
+
+  it('git check-ignore: 루트가 아닌 .drafts 경로는 무시하지 않는다 (앵커링)', () => {
+    for (const file of ['docs/.drafts/x.md', 'apps/web/.drafts/issue-example.md', 'drafts/issue-example.md']) {
       expect(isIgnored(file), file).toBe(false);
     }
   });
@@ -430,5 +451,302 @@ describe('Makefile (make -n)', () => {
     expect(output).toContain('pnpm --filter @lcc/worker run image-test');
     expect(output).not.toContain('hello');
     expect(readRootFile('Makefile')).toMatch(/^export PROMPT$/m);
+  });
+});
+
+// GitHub 이슈·PR 템플릿, SECURITY.md, CLAUDE.md의 정적 검사 (공개 저장소 규칙: CLAUDE.md, ADR-020).
+// 파일 내용만 읽는다. 이슈를 만들거나 gh를 호출하지 않는다.
+const ISSUE_TEMPLATE_DIR = '.github/ISSUE_TEMPLATE';
+const ISSUE_TEMPLATE_NAMES = ['feature.md', 'bug.md', 'task.md'] as const;
+const PR_TEMPLATE = '.github/pull_request_template.md';
+const RELEASE_PR_TEMPLATE = '.github/PULL_REQUEST_TEMPLATE/release.md';
+// GitHub 저장소에 기본으로 있는 라벨만 허용한다 (없는 라벨은 이슈 생성 시 무시되거나 오류가 난다)
+const GITHUB_DEFAULT_LABELS: readonly string[] = ['enhancement', 'bug'];
+
+// 맨 앞 YAML front matter를 단순 `key: value`로 파싱한다 (테스트 패키지에 YAML 의존성이 없다)
+function parseFrontMatter(content: string): ReadonlyMap<string, string> | undefined {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(content);
+  if (match?.[1] === undefined) {
+    return undefined;
+  }
+  const entries: [string, string][] = [];
+  for (const line of match[1].split(/\r?\n/)) {
+    const pair = /^([A-Za-z_][\w-]*):[ \t]*(.*)$/.exec(line);
+    if (pair !== null) {
+      entries.push([pair[1] ?? '', (pair[2] ?? '').trim().replace(/^(['"])(.*)\1$/, '$2')]);
+    }
+  }
+  return new Map(entries);
+}
+
+// `## 제목` 아래 본문 (다음 `## ` 헤딩 전까지). 코드/주석 안의 헤딩은 고려하지 않는다.
+function markdownSection(content: string, heading: string): string | undefined {
+  const lines = content.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
+  if (start < 0) {
+    return undefined;
+  }
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith('## '));
+  return (end < 0 ? rest : rest.slice(0, end)).join('\n');
+}
+
+describe('.github/ISSUE_TEMPLATE', () => {
+  it('config.yml은 빈 이슈를 막는다 (blank_issues_enabled: false)', () => {
+    const active = readRootFile(`${ISSUE_TEMPLATE_DIR}/config.yml`)
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'));
+    const values = active.filter((line) => line.startsWith('blank_issues_enabled:'));
+
+    expect(values).toHaveLength(1);
+    expect(values[0]?.replace(/\s+#.*$/, '').trim()).toBe('blank_issues_enabled: false');
+  });
+
+  it('템플릿은 feature, bug, task 세 개이며 config.yml 외 다른 파일이 없다', () => {
+    // Finder 등이 만드는 점 파일(.DS_Store)은 gitignore 대상이므로 목록에서 제외한다
+    const files = readdirSync(path.join(WORKSPACE_ROOT, ISSUE_TEMPLATE_DIR))
+      .filter((name) => !name.startsWith('.'))
+      .sort();
+    expect(files).toEqual(['bug.md', 'config.yml', 'feature.md', 'task.md']);
+  });
+
+  for (const name of ISSUE_TEMPLATE_NAMES) {
+    const file = `${ISSUE_TEMPLATE_DIR}/${name}`;
+
+    it(`${name}: YAML front matter에 비어 있지 않은 name과 about이 있다`, () => {
+      const meta = parseFrontMatter(readRootFile(file));
+
+      expect(meta, `${file}에 front matter가 없다`).toBeDefined();
+      expect(meta?.get('name')?.trim() ?? '').not.toBe('');
+      expect(meta?.get('about')?.trim() ?? '').not.toBe('');
+    });
+
+    it(`${name}: labels는 비어 있거나 GitHub 기본 라벨(enhancement, bug)만 쓴다`, () => {
+      const labels = (parseFrontMatter(readRootFile(file))?.get('labels') ?? '')
+        .split(',')
+        .map((label) => label.trim())
+        .filter((label) => label !== '');
+
+      for (const label of labels) {
+        expect(GITHUB_DEFAULT_LABELS, label).toContain(label);
+      }
+    });
+
+    it(`${name}: 공개 저장소 확인 섹션에 체크 항목이 있다`, () => {
+      const section = markdownSection(readRootFile(file), '공개 저장소 확인');
+
+      expect(section, `${file}에 \`## 공개 저장소 확인\` 섹션이 없다`).toBeDefined();
+      expect(section, file).toMatch(/^- \[ \] \S/m);
+    });
+
+    it(`${name}: 공개 저장소 안내 주석이 있고 본문에 YAML front matter 구분선이 한 쌍뿐이다`, () => {
+      const content = readRootFile(file);
+      expect(content).toContain('공개 저장소');
+      expect(content.split(/\r?\n/).filter((line) => line === '---')).toHaveLength(2);
+    });
+  }
+
+  it('feature는 enhancement, bug는 bug 라벨을 쓴다 (CLAUDE.md의 gh issue create --label 규칙과 일치)', () => {
+    expect(parseFrontMatter(readRootFile(`${ISSUE_TEMPLATE_DIR}/feature.md`))?.get('labels')).toBe('enhancement');
+    expect(parseFrontMatter(readRootFile(`${ISSUE_TEMPLATE_DIR}/bug.md`))?.get('labels')).toBe('bug');
+  });
+});
+
+describe('.github PR 템플릿', () => {
+  it('기본 PR 템플릿의 관련 이슈 섹션에 Closes #가 있다', () => {
+    const section = markdownSection(readRootFile(PR_TEMPLATE), '관련 이슈');
+
+    expect(section, '`## 관련 이슈` 섹션이 없다').toBeDefined();
+    expect(section).toContain('Closes #');
+  });
+
+  it('기본 PR 템플릿과 release 템플릿 모두 공개 저장소 체크리스트 섹션에 체크 항목이 있다', () => {
+    for (const file of [PR_TEMPLATE, RELEASE_PR_TEMPLATE]) {
+      const section = markdownSection(readRootFile(file), '공개 저장소 체크리스트');
+
+      expect(section, `${file}에 \`## 공개 저장소 체크리스트\` 섹션이 없다`).toBeDefined();
+      expect(section, file).toMatch(/^- \[ \] \S/m);
+    }
+  });
+
+  // Closes #N은 기본 브랜치를 대상으로 하는 PR에서만 동작한다. CLAUDE.md가 develop을 기본 브랜치로 선언해야 템플릿이 일관된다.
+  it('CLAUDE.md는 develop을 GitHub 기본 브랜치로 선언한다 (기본 PR 템플릿의 Closes #와 일관)', () => {
+    const claude = readRootFile('CLAUDE.md');
+
+    expect(claude).toMatch(/^\| `develop` \|.*GitHub default branch/m);
+    expect(claude).toMatch(/Default branch:\s*\*\*`develop`\*\*/);
+    expect(claude).not.toMatch(/Default branch:\s*\*\*`main`\*\*/);
+  });
+
+  it('release 템플릿에는 Closes # 자동 종료 구문이 없다 (develop -> main 승격 PR)', () => {
+    expect(readRootFile(RELEASE_PR_TEMPLATE)).not.toContain('Closes #');
+  });
+});
+
+describe('공개 저장소 개인정보 검사 (.github, SECURITY.md, CLAUDE.md)', () => {
+  // 기존 테스트에는 추적 파일 전체를 훑는 개인정보 검사가 없어 이 경로를 직접 검사한다.
+  function listFiles(relativeDir: string): string[] {
+    // 점 파일(.DS_Store 등)은 gitignore 대상이며 바이너리일 수 있어 제외한다
+    return readdirSync(path.join(WORKSPACE_ROOT, relativeDir), { withFileTypes: true })
+      .filter((entry) => !entry.name.startsWith('.'))
+      .flatMap((entry) => {
+        const relative = `${relativeDir}/${entry.name}`;
+        return entry.isDirectory() ? listFiles(relative) : [relative];
+      });
+  }
+
+  const files = ['SECURITY.md', 'CLAUDE.md', ...listFiles('.github')];
+
+  // 이메일은 예약 도메인(example 계열, .invalid)만 허용한다
+  const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g;
+  const RESERVED_EMAIL_DOMAIN = /(^|\.)example(\.[a-z]+)?$|\.invalid$/i;
+
+  function escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  // 위반 항목 설명 목록 (비어 있어야 통과)
+  function findPersonalData(content: string, extraTerms: readonly string[]): string[] {
+    const found: string[] = [];
+    for (const match of content.matchAll(/(?:\/Users\/|\/home\/)[^\s/`'")]+|[A-Za-z]:\\Users\\[^\s\\]+/g)) {
+      found.push(`홈 경로: ${match[0]}`);
+    }
+    for (const match of content.matchAll(EMAIL)) {
+      if (!RESERVED_EMAIL_DOMAIN.test(match[1] ?? '')) {
+        found.push(`이메일: ${match[0]}`);
+      }
+    }
+    for (const term of extraTerms) {
+      // 단어 경계로 비교한다 (사용자 이름이 다른 단어의 일부일 때는 위반이 아니다). 홈 디렉터리는 경로 전체를 그대로 찾는다.
+      const pattern = term.startsWith('/') ? escapeRegExp(term) : `\\b${escapeRegExp(term)}\\b`;
+      if (new RegExp(pattern, 'i').test(content)) {
+        found.push('실행 환경의 사용자 이름 또는 홈 디렉터리');
+      }
+    }
+    return found;
+  }
+
+  // 실행 중인 사용자의 이름·홈 디렉터리가 새어 들어갔는지도 본다 (값을 코드에 적지 않고 런타임에 얻는다).
+  // 일반 단어와 겹치는 계정 이름(node, user, app, dev, ci 등)은 오탐이 나므로 제외한다.
+  const GENERIC_ACCOUNT_NAMES: ReadonlySet<string> = new Set(['node', 'user', 'users', 'app', 'apps', 'dev', 'root', 'runner', 'ci', 'admin', 'ubuntu', 'builder', 'build', 'test', 'default', 'docker', 'vscode', 'github', 'home']);
+
+  function usableEnvironmentTerms(candidates: readonly (string | undefined)[]): string[] {
+    return candidates.filter((term): term is string => term !== undefined && term.length >= 3 && !GENERIC_ACCOUNT_NAMES.has(term.toLowerCase()));
+  }
+
+  // passwd 항목이 없는 uid(예: docker run --user 1001)에서는 os.userInfo()가 예외를 던진다. 그때는 이름 검사를 건너뛴다.
+  function currentUserName(): string | undefined {
+    try {
+      return os.userInfo().username;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const environmentTerms = usableEnvironmentTerms([currentUserName(), os.homedir()]);
+
+  it('검사 대상 파일에 필요한 경로가 모두 포함된다', () => {
+    expect(files).toEqual(
+      expect.arrayContaining(['SECURITY.md', 'CLAUDE.md', '.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE/release.md', '.github/ISSUE_TEMPLATE/config.yml', '.github/ISSUE_TEMPLATE/feature.md', '.github/ISSUE_TEMPLATE/bug.md', '.github/ISSUE_TEMPLATE/task.md']),
+    );
+  });
+
+  it('탐지기가 예시 값으로 만든 홈 경로, 이메일, 실행 환경 값을 실제로 잡아낸다', () => {
+    expect(findPersonalData('경로 /Users/example_user/project', [])).toHaveLength(1);
+    expect(findPersonalData('경로 /home/example_user/project', [])).toHaveLength(1);
+    expect(findPersonalData('경로 C:\\Users\\example_user\\project', [])).toHaveLength(1);
+    expect(findPersonalData('문의 example_user@corp.test', [])).toHaveLength(1);
+    expect(findPersonalData('문의 example_user@users.example.com', [])).toHaveLength(0);
+    expect(findPersonalData('문의 example_user@mail.example', [])).toHaveLength(0);
+    expect(findPersonalData('문의 example_user@mail.invalid', [])).toHaveLength(0);
+    expect(findPersonalData('example_user의 노트북', ['example_user'])).toHaveLength(1);
+    expect(findPersonalData('개인정보 없는 문장', ['example_user'])).toHaveLength(0);
+  });
+
+  it('실행 환경 사용자 이름은 단어 단위로만 비교하고, 일반적인 계정 이름은 검사 대상에서 뺀다', () => {
+    // 다른 단어의 일부는 위반이 아니다
+    expect(findPersonalData('example_users 목록', ['example_user'])).toHaveLength(0);
+    expect(findPersonalData('my-example_user-x 목록', ['example_user'])).toHaveLength(1);
+    expect(findPersonalData('/work/example_home/x', ['/work/example_home'])).toHaveLength(1);
+    // node, dev, user, app, ci 같은 이름은 `Node.js`, `make dev`, `apps/api`와 겹치므로 제외한다
+    expect(usableEnvironmentTerms(['node', 'Dev', 'user', 'app', 'ci', 'root', 'runner', 'example_user', undefined, 'ab'])).toEqual(['example_user']);
+    expect(findPersonalData('Node.js, make dev, apps/api, develop', usableEnvironmentTerms(['node', 'dev', 'app', 'ci']))).toEqual([]);
+  });
+
+  for (const file of files) {
+    it(`${file}: 홈 경로, 이메일, 실행 환경의 사용자 이름이 없다`, () => {
+      expect(findPersonalData(readRootFile(file), environmentTerms), file).toEqual([]);
+    });
+  }
+});
+
+describe('문서 링크와 경로 참조', () => {
+  // 마크다운 링크 `[텍스트](대상)`의 상대 경로 대상 (URL, 앵커 전용, mailto는 제외하고 #앵커는 떼어낸다)
+  function relativeLinkTargets(content: string): string[] {
+    const targets: string[] = [];
+    for (const match of content.matchAll(/\]\(([^)\s]+)\)/g)) {
+      const target = (match[1] ?? '').split('#')[0] ?? '';
+      if (target !== '' && !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) {
+        targets.push(target);
+      }
+    }
+    return targets;
+  }
+
+  // PR·이슈 본문의 상대 링크는 템플릿 위치가 아니라 PR/이슈 페이지 URL 기준으로 해석되어 깨진다. 백틱 경로로만 참조한다.
+  it('이슈·PR 템플릿 본문에는 마크다운 상대 링크가 없다 (렌더링되면 깨진다)', () => {
+    const templates = [PR_TEMPLATE, RELEASE_PR_TEMPLATE, ...ISSUE_TEMPLATE_NAMES.map((name) => `${ISSUE_TEMPLATE_DIR}/${name}`)];
+    for (const file of templates) {
+      expect(relativeLinkTargets(readRootFile(file)), file).toEqual([]);
+    }
+  });
+
+  it('release 템플릿이 참조하는 백틱 경로(docs/design/RUNBOOK.md)는 존재하는 파일이다', () => {
+    const refs = backtickedRepoPaths(readRootFile(RELEASE_PR_TEMPLATE));
+
+    expect(refs).toContain('docs/design/RUNBOOK.md');
+    for (const ref of refs) {
+      expect(existsSync(path.join(WORKSPACE_ROOT, ref)), ref).toBe(true);
+    }
+  });
+
+  // 백틱 안의 저장소 경로 참조 (docs/, .github/, SECURITY.md). 플레이스홀더(<...>)와 .drafts/는 실제 파일이 아니므로 제외한다.
+  function backtickedRepoPaths(content: string): string[] {
+    const found: string[] = [];
+    for (const match of content.matchAll(/`([^`\s]+)`/g)) {
+      const token = match[1] ?? '';
+      if (/^(docs\/|\.github\/)[\w./-]+$/.test(token) || token === 'SECURITY.md') {
+        found.push(token);
+      }
+    }
+    return [...new Set(found)];
+  }
+
+  it('CLAUDE.md가 언급하는 docs/, .github/, SECURITY.md 경로가 모두 존재한다', () => {
+    const refs = backtickedRepoPaths(readRootFile('CLAUDE.md'));
+
+    // 추출이 비어서 통과하지 않도록 핵심 참조는 반드시 잡혀야 한다
+    expect(refs).toEqual(
+      expect.arrayContaining(['docs/PROJECT_CONTEXT.md', 'docs/PROJECT_STATUS.md', 'docs/DECISIONS.md', 'docs/features/', 'SECURITY.md', '.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE/release.md', '.github/ISSUE_TEMPLATE/']),
+    );
+    for (const ref of refs) {
+      expect(existsSync(path.join(WORKSPACE_ROOT, ref)), ref).toBe(true);
+    }
+  });
+
+  it('CLAUDE.md가 언급하는 이슈 템플릿 파일(feature.md, bug.md, task.md)이 .github/ISSUE_TEMPLATE에 있다', () => {
+    const content = readRootFile('CLAUDE.md');
+    for (const name of ISSUE_TEMPLATE_NAMES) {
+      expect(content, name).toContain(`\`${name}\``);
+      expect(existsSync(path.join(WORKSPACE_ROOT, ISSUE_TEMPLATE_DIR, name)), name).toBe(true);
+    }
+  });
+
+  it('CLAUDE.md, SECURITY.md의 마크다운 상대 링크는 존재하는 파일을 가리킨다', () => {
+    for (const file of ['CLAUDE.md', 'SECURITY.md']) {
+      for (const target of relativeLinkTargets(readRootFile(file))) {
+        expect(existsSync(path.resolve(WORKSPACE_ROOT, path.dirname(file), target)), `${file}: ${target}`).toBe(true);
+      }
+    }
   });
 });

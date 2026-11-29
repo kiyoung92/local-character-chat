@@ -1,0 +1,3 @@
+# 빈 이슈를 막고 아래 템플릿 중 하나를 고르게 한다.
+# 보안 취약점은 공개 이슈로 올리지 않는다. SECURITY.md의 비공개 신고 절차를 따른다.
+blank_issues_enabled: false

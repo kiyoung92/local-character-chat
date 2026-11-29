@@ -13,12 +13,20 @@ coverage/
 !.env.example
 .envrc
 
+# npm/pnpm/yarn 설정 파일 (레지스트리 인증 토큰 _authToken, npmAuthToken이 저장될 수 있다).
+# 공용 pnpm 설정은 pnpm-workspace.yaml에 둔다.
+.npmrc
+.yarnrc.yml
+
 # 개인 키/인증서 (실수로 저장소에 두더라도 커밋되지 않게 한다).
 # 비밀 유출 방지가 우선이므로 위치와 상관없이 무시한다. 공개 테스트 키 등이 꼭 필요하면 `!경로`로 명시적으로 예외 처리한다.
 *.pem
 *.key
 *.p12
 *.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
 
 # Claude Code 개인 설정 (공유 설정 .claude/settings.json은 커밋 가능)
 .claude/settings.local.json
@@ -42,6 +50,9 @@ __pycache__/
 /tools/image-gen/.cache/
 **/huggingface/hub/
 models--*/
+
+# Claude Code가 작성하는 이슈·PR 본문 초안 (CLAUDE.md 참고). 게시 전 검토용이라 커밋하지 않는다.
+/.drafts/
 
 # 기타
 .DS_Store

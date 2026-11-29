@@ -37,7 +37,7 @@
 |---|---|---|
 | M0 기반 (모노레포, 인프라, 골격, health, 테마 토글) | 완료 | [M0 기반](features/2026-11-29-m0-foundation.md) |
 | M0 보강 (Host 허용 목록, DB 제약·트리거, pool 타임아웃 등 리뷰 반영) | 완료 | [M0 보강](features/2026-11-29-m0-hardening.md) |
-| M0 보강 (M0 리뷰 지적 사항 반영) | 계획 | [프로젝트 현황](PROJECT_STATUS.md) |
+| GitHub 협업 설정 (이슈·PR 템플릿, SECURITY.md, 브랜치 모델) | 완료 | [기록](features/2026-11-29-github-collaboration-setup.md) |
 | M1 대화 (캐릭터·페르소나 CRUD, 세션, 스트리밍, 취소·재개, 모델 선택) | 계획 | [LLM·모델](design/LLM_AND_MODELS.md) |
 | M2 분기 (재생성·수정·분기 전환) | 계획 | [데이터 모델](DATA_MODEL.md) |
 | M3 이벤트 (outbox, Kafka, retry/DLQ, TraceWriter, 디버그 패널) | 계획 | [이벤트](design/EVENT_ARCHITECTURE.md) |

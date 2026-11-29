@@ -6,7 +6,8 @@
 
 - **M0·M0 보강·공개 저장소 전환 보강 커밋 완료**. 다음은 **M1 대화** 착수.
 - 커밋: 공개 저장소에는 전체 이력이 **하나의 초기 커밋**으로 합쳐져 게시되었다. M0 / M0 보강 / 공개 준비 단계 구분은 `docs/features`의 기능 기록에만 남아 있다. 해시는 문서에 적지 않는다.
-- 기능 기록: [M0 기반](features/2026-11-29-m0-foundation.md), [M0 보강](features/2026-11-29-m0-hardening.md), [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md)
+- 2026-11-29: GitHub 협업 설정(이슈·PR 템플릿, `SECURITY.md`, 브랜치 모델) 완료, 이슈 #1 / PR #2(feature → develop)로 게시, 저장소 설정 적용 완료 ([ADR-021](DECISIONS.md)).
+- 기능 기록: [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md), [M0 기반](features/2026-11-29-m0-foundation.md), [M0 보강](features/2026-11-29-m0-hardening.md), [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md)
 
 > **로컬 DB 리셋 필요**: `0001_init`이 초기 M0 구현 이후 재작성되었으므로 기존 로컬 DB 볼륨은 한 번 초기화해야 한다 (`docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`). [RUNBOOK](design/RUNBOOK.md) 참고.
 
@@ -28,6 +29,7 @@
 
 ## 최근 완료
 
+- 2026-11-29: **GitHub 협업 설정 완료** (`make test` 58 파일 / 1141 테스트 통과, 코드 리뷰 `No blocking findings`, 보안 리뷰 `No security blockers`). 상세 [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md).
 - 2026-11-29: **M0 보강 구현·검증·커밋 완료** (typecheck·lint·db-drift 통과, `make test` 56 파일 / 1006 테스트 통과, 코드/보안/DB 리뷰 차단 항목 없음). 상세 [M0 보강](features/2026-11-29-m0-hardening.md).
 - 2026-11-29: **M0 기반 완료**, 커밋됨 (lefthook pre-commit의 typecheck·lint 통과). 상세 [M0 기반](features/2026-11-29-m0-foundation.md).
 - 2026-11-29: UI 스택(§22)과 테마(§23) 설계 확정 ([ADR-011](DECISIONS.md), [ADR-012](DECISIONS.md)).
@@ -36,6 +38,7 @@
 
 ## 다음 할 일
 
+0. **소유자**: PR #2 병합(Squash and merge) 후 로컬 동기화 요청. GitHub 저장소 설정(기본 브랜치 `develop`, 병합 방식, rulesets, Private vulnerability reporting)은 적용 완료.
 1. **M1 대화** 착수: 요구 분석/계획 → Tailwind v4 + shadcn/ui + TanStack Router 도입, `Idempotency-Key` 저장용 테이블(전방 마이그레이션) 추가, 아래 M1 후속 항목 처리.
 
 ## 블로커
@@ -75,6 +78,7 @@
 | 2026-11-29 | `make db-drift` | 통과 (스키마와 마이그레이션 일치) |
 | 2026-11-29 | `make test` (M0 보강 후) | 56 파일 / 1006 테스트 통과 (M0 시점 49 / 712). lockfile 변경 없음 |
 | 2026-11-29 | 공개 저장소 전환 보강: `make test` 첫 실행 | 첫 실행 57 파일 / 1076 테스트, 수정 후 58 파일 / 1102 테스트 통과. 코드 리뷰 1라운드 `Changes required`(HIGH 수정됨) → 2라운드 `No blocking findings`, 보안 `No security blockers` ([기록](features/2026-11-29-public-release-hardening.md)) |
+| 2026-11-29 | GitHub 협업 설정: `make test` | 58 파일 / 1141 테스트 통과 (`infra-config.test.ts` 85/85). 코드 리뷰 1라운드 `Changes required` → 2라운드 `No blocking findings`, 보안 리뷰 `No security blockers` (2라운드) |
 | 2026-11-29 | 브라우저 QA | M0 보강에서는 재실행 안 함 (UI 변경 없음). 프록시는 curl·api 로그로 확인: api가 Host `127.0.0.1:5173`/`localhost:5173`을 봄, 외부 Host는 Vite 403 / api 421 |
 | 2026-11-29 | code-reviewer / security-reviewer / db-reviewer (M0 보강, 2라운드) | `No blocking findings` / `No security blockers` (최종 0건) / `No DB blockers` |
 | 2026-11-29 | M0 기반: `make test` 49 파일 / 712 테스트, 브라우저 QA 1차 `Not ready` → 수정 후 `QA passed` | 통과 (커밋됨) |
