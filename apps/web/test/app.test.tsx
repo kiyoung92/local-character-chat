@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { healthResponse, renderAppAt, respondWith, stubFetch, stubNoFetch } from './support';
+import { healthResponse, jsonResponse, renderAppAt, respondWith, stubFetch, stubNoFetch, stubPersonaApi } from './support';
 import { installMatchMedia, resetThemeEnvironment } from './theme-support';
 
 // 앱 셸(헤더, 주요 메뉴, 테마 토글)과 /status 화면 통합
@@ -79,28 +79,33 @@ describe('App 내비게이션', () => {
     installMatchMedia(false);
   });
 
-  it('/settings에서는 설정 메뉴가 현재 페이지로 표시되고 API를 호출하지 않는다', async () => {
-    const fetchMock = stubNoFetch();
+  it('/settings에서는 설정 메뉴가 현재 페이지로 표시되고 페르소나 목록만 조회한다 (상태 API는 호출하지 않는다)', async () => {
+    const api = stubPersonaApi();
 
     await renderAppAt('/settings');
+    expect(await screen.findByText('아직 페르소나가 없습니다')).toBeTruthy();
 
     expect(screen.getByRole('heading', { level: 2, name: '설정' })).toBeTruthy();
     const menu = within(mainMenu());
     expect(menu.getByRole('link', { name: '설정' }).getAttribute('aria-current')).toBe('page');
     expect(menu.getByRole('link', { name: '상태' }).getAttribute('aria-current')).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(api.requests.map((request) => `${request.method} ${request.path}`)).toEqual(['GET /api/personas']);
+    expect(api.fetchMock.mock.calls.some(([url]) => url === '/api/health')).toBe(false);
   });
 
-  it('메뉴 링크로 이동하면 화면과 aria-current가 바뀌고, 상태 화면에서만 API를 호출한다', async () => {
+  it('메뉴 링크로 이동하면 화면과 aria-current가 바뀌고, 상태 화면에서만 상태 API를 호출한다', async () => {
     const user = userEvent.setup();
-    const fetchMock = stubFetch(respondWith(healthResponse()));
+    const api = stubPersonaApi([], {
+      intercept: (request) => (request.path === '/api/health' ? jsonResponse(healthResponse()) : undefined),
+    });
     await renderAppAt('/settings');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await screen.findByText('아직 페르소나가 없습니다')).toBeTruthy();
+    expect(api.requests.some((request) => request.path === '/api/health')).toBe(false);
 
     await user.click(within(mainMenu()).getByRole('link', { name: '상태' }));
 
     expect(await screen.findByText('필수 구성 요소')).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalled();
+    expect(api.requests.some((request) => request.path === '/api/health')).toBe(true);
     expect(within(mainMenu()).getByRole('link', { name: '상태' }).getAttribute('aria-current')).toBe('page');
     expect(within(mainMenu()).getByRole('link', { name: '설정' }).getAttribute('aria-current')).toBeNull();
 
@@ -113,7 +118,7 @@ describe('App 내비게이션', () => {
 
   it('제목 링크를 누르면 홈으로 이동한다', async () => {
     const user = userEvent.setup();
-    stubNoFetch();
+    stubPersonaApi();
     await renderAppAt('/settings');
 
     await user.click(screen.getByRole('link', { name: '로컬 캐릭터 채팅' }));

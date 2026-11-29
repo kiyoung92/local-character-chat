@@ -161,11 +161,30 @@ flowchart LR
 - 로그의 Host는 안전한 문자만 남기고 64자로 제한한다.
 - Vite 프록시는 `changeOrigin: false`여야 api가 브라우저의 Host를 본다. `server.allowedHosts`를 `true`로 두면 Vite 쪽 방어가 풀리므로 금지 (정적 테스트가 보호, `packages/testing/test/infra-config.test.ts`).
 - SSE/WebSocket(M1 이후)도 Fastify 라우팅을 거쳐야 이 훅이 적용된다.
-- CSRF 방어(`Origin`/`Sec-Fetch-Site` 검사, JSON `Content-Type` 요구)는 첫 변경 엔드포인트와 함께 M1에서 추가한다 ([프로젝트 현황](PROJECT_STATUS.md)).
+- 변경 요청(비안전 메서드)에는 CSRF 방어인 변경 요청 가드가 추가로 적용된다 (아래).
+
+### 변경 요청 가드 (M1 I2)
+
+Host 허용 목록 바로 다음에 같은 방식의 `onRequest` 훅으로 등록한다 (`apps/api/src/app.factory.ts`의 `registerHostAllowlist` 다음 `registerMutationGuard`). 훅 순서는 **421(Host) → 403/415(변경 요청 가드) → 라우팅·본문 파싱**이며, 거부 시 `done()`을 호출하지 않아 이후 단계와 라우트가 실행되지 않는다.
+
+```mermaid
+flowchart LR
+  R[요청] --> H{Host 허용?}
+  H -->|아니오| X1[421 MISDIRECTED_REQUEST]
+  H -->|예| M{변경 요청 가드}
+  M -->|Origin 불일치 / Origin 없고 Sec-Fetch-Site 부적합| X2[403 FORBIDDEN]
+  M -->|본문 있고 JSON 아님| X3[415 UNSUPPORTED_MEDIA_TYPE]
+  M -->|통과 또는 안전한 메서드| P[라우팅 · 본문 파싱 · 핸들러]
+```
+
+- 구현: `apps/api/src/common/mutation-guard.ts`. 판정 함수 `evaluateMutationRequest`는 Fastify 없이 테스트할 수 있는 순수 함수이고, 허용 출처는 `buildAllowedOrigins(allowedHosts)`가 `http://` + 각 항목으로 만든다.
+- 모든 경로·모든 비안전 메서드에 적용한다 (경로 접두사 정규화 우회 방지). 판정 규칙은 [API 명세](API.md#변경-요청-가드-m1-i2), 결정 배경은 [ADR-024](DECISIONS.md).
 
 ### 인증/인가
 
 계정 기능 없음. `CurrentUser` 포트가 고정 `local` 사용자를 반환한다. 모든 소유 테이블에 `owner_id`가 있어 멀티유저로 확장 가능하다.
+
+- 구현 (M1 I2): `apps/api/src/infra/current-user.module.ts`의 `CURRENT_USER` 토큰이 `CurrentUser`(`@lcc/core`)를 구현해 `LOCAL_USER_ID`를 반환한다. 서비스는 이 사용자를 owner로 저장소에 명시적으로 넘기고, 저장소의 모든 조회/변경은 `owner_id`로 스코프한다.
 
 ### 분기 경로
 
@@ -200,6 +219,9 @@ flowchart LR
 - `packages/adapters`: 포트 구현체와 설정 로더. `packages/testing`: Fake 어댑터(`FakeLlmProvider`), `OllamaStub`, 컨테이너 헬퍼.
 - `packages/shared`: zod 스키마 단일 원천 (API DTO, SSE, Kafka 이벤트, Character Card).
 - DTO 검증은 class-validator 대신 zod + `ZodValidationPipe`.
+- **저장소 위치 (M1 I2, [ADR-025](DECISIONS.md))**: Drizzle 기반 저장소는 `@lcc/db`(`packages/db/src/repositories/*`)에 두고 `@lcc/db`에서 export한다 (`createPersonaRepository(db)`). 새 `@lcc/core` 포트를 만들지 않는다 (포트는 18개 유지, 아키텍처 테스트가 검사). 예상된 실패는 `@lcc/shared`의 `Result`(`ok`/`err`)와 `kind` 판별 유니온(`not_found`, `conflict`)으로 돌려주고, api 서비스가 이를 DTO 또는 `ApiHttpException`으로 변환한다. api는 DI 토큰 `PERSONA_REPOSITORY`를 `DB_CLIENT`에서 만든다 (`apps/api/src/personas/*`).
+- **동시성**: 기본 페르소나를 켜는 쓰기는 사용자(owner) 행을 `FOR NO KEY UPDATE`로 잠가 직렬화한다 ([데이터 모델](DATA_MODEL.md)).
+- 패키지 의존 방향: api → `@lcc/db`, `@lcc/core`(타입), `@lcc/shared`. web은 `@lcc/shared`만 의존한다.
 - 로깅: nestjs-pino (JSON). 민감 헤더 redact. `NODE_ENV=development`이고 `pino-pretty`가 있을 때만 pretty 출력. 트레이스는 `llm_calls`와 `trace_id` (M3).
 - HTTP 에러: 모든 에러는 `ApiError { error: { code, message, details? } }`로 변환하며 본문에 스택을 싣지 않는다 ([API 명세](API.md)).
 - 설정 에러: env/YAML 검증 실패는 변수·경로 이름만 출력하고 값은 출력하지 않으며 종료 코드 1.

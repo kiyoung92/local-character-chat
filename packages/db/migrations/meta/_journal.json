@@ -22,6 +22,13 @@
       "when": 1795896000131,
       "tag": "0002_character_versions_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795929246152,
+      "tag": "0003_personas_soft_delete",
+      "breakpoints": true
     }
   ]
 }

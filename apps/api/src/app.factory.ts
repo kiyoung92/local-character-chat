@@ -6,6 +6,7 @@ import { Logger } from 'nestjs-pino';
 
 import { AppModule } from './app.module.js';
 import { registerHostAllowlist } from './common/host-allowlist.js';
+import { registerMutationGuard } from './common/mutation-guard.js';
 import type { ApiRuntimeConfig } from './config/env.module.js';
 
 export const API_GLOBAL_PREFIX = 'api';
@@ -20,7 +21,10 @@ export async function createApp(config: ApiRuntimeConfig): Promise<NestFastifyAp
   const app = await NestFactory.create(AppModule.forRoot(config), new FastifyAdapter(), APP_OPTIONS);
   app.useLogger(app.get(Logger));
   // Host 허용 목록 검사는 다른 모든 처리(미들웨어, 라우팅)보다 먼저 실행되도록 init 전에 등록한다
-  registerHostAllowlist(app.getHttpAdapter().getInstance(), config.env.allowedHosts, config.logger);
+  const fastify = app.getHttpAdapter().getInstance();
+  registerHostAllowlist(fastify, config.env.allowedHosts, config.logger);
+  // 교차 출처 변경 요청(403)과 JSON이 아닌 본문(415) 거부. Host 검사(421) 다음, 라우팅/본문 파싱 전에 실행된다
+  registerMutationGuard(fastify, config.env.allowedHosts, config.logger);
   app.setGlobalPrefix(API_GLOBAL_PREFIX);
   // enableShutdownHooks는 쓰지 않는다: Nest 기본 핸들러는 정리 후 같은 시그널로 자신을 다시 죽여 종료 코드가 143이 된다.
   // SIGTERM/SIGINT 처리는 main.ts가 app.close() 후 종료 코드 0으로 끝낸다 (onApplicationShutdown 훅은 close()에서 실행된다).

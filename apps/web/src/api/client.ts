@@ -36,7 +36,9 @@ export interface FetchJsonOptions {
   readonly signal?: AbortSignal;
 }
 
-async function readJson(response: Response): Promise<{ readonly ok: true; readonly body: unknown } | { readonly ok: false }> {
+type JsonReadResult = { readonly ok: true; readonly body: unknown } | { readonly ok: false };
+
+async function readJson(response: Response): Promise<JsonReadResult> {
   try {
     const body: unknown = await response.json();
     return { ok: true, body };
@@ -62,16 +64,30 @@ export async function fetchJson<Schema extends z.ZodType>(
     throw new ApiClientError({ kind: 'network', message: `Request to ${path} failed`, cause });
   }
 
+  return parseJsonResponse(path, response, schema, acceptStatuses);
+}
+
+// 응답 본문(JSON)을 읽어 ApiError로 바꾼 http 오류를 만든다
+function httpError(path: string, response: Response, json: JsonReadResult): ApiClientError {
+  const apiError = json.ok ? ApiErrorSchema.safeParse(json.body) : undefined;
+  return new ApiClientError({
+    kind: 'http',
+    message: `Request to ${path} returned HTTP ${String(response.status)}`,
+    status: response.status,
+    ...(apiError?.success === true ? { apiError: apiError.data } : {}),
+  });
+}
+
+async function parseJsonResponse<Schema extends z.ZodType>(
+  path: string,
+  response: Response,
+  schema: Schema,
+  acceptStatuses: readonly number[],
+): Promise<z.output<Schema>> {
   const json = await readJson(response);
 
   if (!response.ok && !acceptStatuses.includes(response.status)) {
-    const apiError = json.ok ? ApiErrorSchema.safeParse(json.body) : undefined;
-    throw new ApiClientError({
-      kind: 'http',
-      message: `Request to ${path} returned HTTP ${String(response.status)}`,
-      status: response.status,
-      ...(apiError?.success === true ? { apiError: apiError.data } : {}),
-    });
+    throw httpError(path, response, json);
   }
 
   if (!json.ok) {
@@ -92,4 +108,53 @@ export async function fetchJson<Schema extends z.ZodType>(
     });
   }
   return parsed.data;
+}
+
+// 변경 요청(POST/PATCH/PUT/DELETE). 본문이 있을 때만 Content-Type을 보낸다
+// (서버는 Content-Type: application/json + 빈 본문을 400으로 거부한다).
+export type MutationMethod = 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+
+export interface SendOptions {
+  readonly method: MutationMethod;
+  readonly body?: unknown;
+  readonly signal?: AbortSignal;
+}
+
+async function sendRequest(path: string, options: SendOptions): Promise<Response> {
+  const { method, body, signal } = options;
+  try {
+    return await fetch(path, {
+      method,
+      headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: signal ?? null,
+    });
+  } catch (cause) {
+    throw new ApiClientError({ kind: 'network', message: `Request to ${path} failed`, cause });
+  }
+}
+
+// JSON 본문을 돌려주는 변경 요청. 응답은 schema로 검증한다.
+export async function sendJson<Schema extends z.ZodType>(
+  path: string,
+  schema: Schema,
+  options: SendOptions,
+): Promise<z.output<Schema>> {
+  const response = await sendRequest(path, options);
+  return parseJsonResponse(path, response, schema, []);
+}
+
+// 204 No Content를 기대하는 변경 요청. 성공 시 본문을 읽지 않는다.
+export async function sendNoContent(path: string, options: SendOptions): Promise<void> {
+  const response = await sendRequest(path, options);
+  if (!response.ok) {
+    throw httpError(path, response, await readJson(response));
+  }
+  if (response.status !== 204) {
+    throw new ApiClientError({
+      kind: 'schema',
+      message: `Response from ${path} returned HTTP ${String(response.status)} instead of 204`,
+      status: response.status,
+    });
+  }
 }

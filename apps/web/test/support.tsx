@@ -2,8 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import type { RenderResult } from '@testing-library/react';
-import type { HealthResponse } from '@lcc/shared';
-import { ModelProfileIdSchema } from '@lcc/shared';
+import type { ApiError, HealthResponse, Persona } from '@lcc/shared';
+import { ModelProfileIdSchema, PersonaIdSchema, UpdatePersonaRequestSchema, CreatePersonaRequestSchema } from '@lcc/shared';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
 
@@ -102,4 +102,136 @@ export function parentOf(element: HTMLElement): HTMLElement {
     throw new Error('element has no parent');
   }
   return parent;
+}
+
+// 아직 끝나지 않은 비동기 동작 (요청 중 상태를 관찰할 때 쓴다)
+export interface Deferred<T> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+export function deferred<T>(): Deferred<T> {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (reason: unknown) => void = () => undefined;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+export function apiErrorResponse(status: number, code: string, message: string, details?: ApiError['error']['details']): Response {
+  const body: ApiError = { error: { code, message, ...(details === undefined ? {} : { details }) } };
+  return jsonResponse(body, status);
+}
+
+let personaSequence = 0;
+
+export function makePersona(overrides: Partial<Persona> = {}): Persona {
+  personaSequence += 1;
+  return {
+    id: PersonaIdSchema.parse(globalThis.crypto.randomUUID()),
+    name: `예시 페르소나 ${String(personaSequence)}`,
+    description: '',
+    isDefault: false,
+    sessionCount: 0,
+    createdAt: '2026-01-02T03:04:05.000Z',
+    updatedAt: '2026-01-02T03:04:05.000Z',
+    ...overrides,
+  };
+}
+
+export interface PersonaApiRequest {
+  readonly method: string;
+  readonly path: string;
+  // 소문자 이름의 요청 헤더
+  readonly headers: Readonly<Record<string, string>>;
+  // JSON 본문 (본문이 없으면 undefined)
+  readonly body: unknown;
+}
+
+export interface PersonaApiOptions {
+  // 요청을 가로채 직접 응답한다. undefined를 돌려주면 기본 동작(메모리 서버)이 처리한다.
+  readonly intercept?: (request: PersonaApiRequest) => Response | Promise<Response> | undefined;
+}
+
+// /api/personas 대역 서버: 메모리에 페르소나를 두고 GET/POST/PATCH/DELETE를 서버 규칙(기본 하나, 404, 검증)대로 처리한다
+export function stubPersonaApi(initial: readonly Persona[] = [], options: PersonaApiOptions = {}) {
+  const state: Persona[] = [...initial];
+  const requests: PersonaApiRequest[] = [];
+
+  const handle = (request: PersonaApiRequest): Response => {
+    const { method, path, body } = request;
+    const id = path.split('/')[3];
+    if (path === '/api/personas' && method === 'GET') {
+      return jsonResponse({ items: state });
+    }
+    if (path === '/api/personas' && method === 'POST') {
+      const parsed = CreatePersonaRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        return apiErrorResponse(400, 'VALIDATION_FAILED', 'Request validation failed');
+      }
+      const created = makePersona({ name: parsed.data.name, description: parsed.data.description, isDefault: parsed.data.isDefault });
+      if (created.isDefault) {
+        state.forEach((item, index) => {
+          state[index] = { ...item, isDefault: false };
+        });
+      }
+      state.push(created);
+      return jsonResponse(created, 201);
+    }
+    const index = state.findIndex((item) => item.id === id);
+    if (id === undefined || index < 0) {
+      return apiErrorResponse(404, 'NOT_FOUND', 'Persona not found');
+    }
+    const current = state[index];
+    if (method === 'PATCH' && current !== undefined) {
+      const parsed = UpdatePersonaRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        return apiErrorResponse(400, 'VALIDATION_FAILED', 'Request validation failed');
+      }
+      if (parsed.data.isDefault === true) {
+        state.forEach((item, position) => {
+          state[position] = { ...item, isDefault: false };
+        });
+      }
+      const updated: Persona = {
+        ...current,
+        ...(parsed.data.name === undefined ? {} : { name: parsed.data.name }),
+        ...(parsed.data.description === undefined ? {} : { description: parsed.data.description }),
+        ...(parsed.data.isDefault === undefined ? {} : { isDefault: parsed.data.isDefault }),
+      };
+      state[index] = updated;
+      return jsonResponse(updated);
+    }
+    if (method === 'DELETE') {
+      state.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    return apiErrorResponse(405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
+  };
+
+  const fetchMock = vi.fn<typeof fetch>((input, init): Promise<Response> => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const rawBody: unknown = init?.body;
+    const request: PersonaApiRequest = {
+      method: init?.method ?? 'GET',
+      path: url,
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: typeof rawBody === 'string' ? JSON.parse(rawBody) : undefined,
+    };
+    requests.push(request);
+    const intercepted = options.intercept?.(request);
+    return Promise.resolve(intercepted ?? handle(request));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  return {
+    fetchMock,
+    requests,
+    state,
+    // GET 이외의 요청만
+    mutations: (): readonly PersonaApiRequest[] => requests.filter((request) => request.method !== 'GET'),
+  };
 }

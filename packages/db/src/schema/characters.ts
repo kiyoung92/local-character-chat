@@ -88,7 +88,7 @@ export const characterVersions = pgTable(
     exampleDialogs: jsonb('example_dialogs').notNull().default(EMPTY_JSONB_ARRAY).$type<readonly string[]>(),
     systemPrompt: text('system_prompt').notNull().default(''),
     postHistoryInstructions: text('post_history_instructions').notNull().default(''),
-    // UI 전용 메모 (프롬프트에 넣지 않는다). 구조는 M3 카드 import에서 zod로 확정한다.
+    // UI 전용 메모 (프롬프트에 넣지 않는다). 구조는 M5 카드 import에서 zod로 확정한다.
     creatorNotes: jsonb('creator_notes').$type<unknown>(),
     lang: text('lang').notNull(),
     promptHash: text('prompt_hash').notNull(),

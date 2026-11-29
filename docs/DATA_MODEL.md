@@ -2,6 +2,8 @@
 
 최종 수정: 2026-11-29
 
+> **M1 I2 갱신**: 마이그레이션이 4개(`0000`~`0003`)가 되었다. `0003_personas_soft_delete`가 `personas.deleted_at`, 부분 인덱스, CHECK를 추가했다 (아래 `### 페르소나 soft delete (M1 I2)`). 아래 M0 서술의 "마이그레이션 3개"는 M0 시점 기준이다.
+>
 > M0에서 `packages/db`에 Drizzle 스키마 26개 테이블과 마이그레이션 3개(`0000`~`0002`, M0 보강 포함)로 구현되었다 (drizzle-orm 0.45.4 / drizzle-kit 0.31.11, PostgreSQL 16 + pgvector 0.8.7 + pg_trgm). 아래 `엔티티`의 SQL 요약은 설계 §11이며, 실제 제약·인덱스·삭제 정책은 `### M0 구현 확정 사항`이 우선한다. 스키마 원본은 `packages/db/src/schema/*.ts`.
 
 ## ER 다이어그램
@@ -37,7 +39,7 @@ erDiagram
 
 ```sql
 users(id uuid pk, display_name, created_at)                -- 'local' 1행 시드
-personas(id, owner_id, name, description, is_default, created_at, updated_at)
+personas(id, owner_id, name, description, is_default, created_at, updated_at, deleted_at)  -- deleted_at: soft delete (0003)
 characters(id, owner_id, name, visibility, current_version_id, created_at, updated_at, deleted_at)
 character_versions(id, character_id, version_no, description, personality, scenario, greeting,
   alternate_greetings jsonb, example_dialogs jsonb, system_prompt, post_history_instructions,
@@ -123,7 +125,7 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - HNSW(`vector_cosine_ops`): `character_search.embedding`, `memory_chunks.embedding`
 - GIN(`gin_trgm_ops`): `character_search.search_text`, `memory_chunks.text`
 - FK 지원 인덱스 (M0 보강): `chat_sessions_character_version_id_idx`, `chat_sessions_persona_id_idx`, `chat_sessions_active_leaf_id_idx`, `chat_sessions_summary_watermark_id_idx`, `character_assets_character_kind_idx`, `character_imports_original_blob_id_idx`, `memory_chunks_session_id_idx`(부분 인덱스 `invalidated_at is null` 유지), `memory_facts_session_id_idx`(전체 인덱스, 기존 부분 인덱스를 대체), `memory_facts_superseded_by_idx`, `characters_current_version_id_idx`
-- 부분 인덱스: `outbox(id) where published_at is null`, `memory_chunks(session_id) where invalidated_at is null`, `personas(owner_id) where is_default`, `character_assets(character_id) where kind='avatar' and is_primary` (유니크), `image_generation_outputs(generation_id) where chosen` (유니크)
+- 부분 인덱스: `outbox(id) where published_at is null`, `memory_chunks(session_id) where invalidated_at is null`, `personas(owner_id) where is_default`, `personas(owner_id, created_at, id) where deleted_at is null` (`personas_owner_created_idx`, 0003), `character_assets(character_id) where kind='avatar' and is_primary` (유니크), `image_generation_outputs(generation_id) where chosen` (유니크)
 - 유니크: `messages_session_id_id_uq (session_id, id)`, `character_versions(character_id, version_no)`, `session_summaries(session_id, level, start_msg_id, end_msg_id)`, `tags(owner_id, name)`
 - 일반 인덱스: `messages(session_id, id)`, `messages(parent_id)` 등
 - CHECK: `blob_variants_distinct_check`(`blob_id <> variant_blob_id`), 벡터 차원은 타입으로 `vector(1024)`, `gpu_lease.id = 1`(싱글톤), `memory_chunks.id`/`blobs.id`는 64 hex 형식, `messages.feedback in (-1,1)`, `memory_facts.importance 1..10` 등
@@ -131,20 +133,37 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 **설계 대비 차이/추가**
 - `outbox.created_at`은 설계 §11에 맞춰 **유지**한다 (구현 계획 D8은 "없음"이라 했으나 설계 문서를 따름).
 - 설계에 문자 그대로 없던 추가 컬럼: `lorebook_entries.updated_at`, `pinned_notes.updated_at`, `memory_chunks.created_at`, `character_search.embed_model`. enum 값 집합은 설계가 침묵한 곳(visibility, lorebook position, image generation status)을 구현 시 정함.
-- 설계 §12 `Idempotency-Key` 저장용 테이블은 §11에 없으며 M1의 전방 마이그레이션으로 추가한다.
+- 설계 §12 `Idempotency-Key` 저장용 테이블은 §11에 없으며 M1의 전방 마이그레이션으로 추가한다. **I2에서는 추가하지 않았고 I6(채팅 스트리밍)로 이동했다.** 메시지 전송이 처음 생기는 PR에서 함께 도입한다.
 
 **Pool 서버 측 타임아웃 (M0 보강, `packages/db/src/client.ts`)**: 앱 풀 기본 `statement_timeout` 30초, `idle_in_transaction_session_timeout` 60초. 0이면 pg가 시작 파라미터를 보내지 않으므로 `options`로 명시적 `-c ...=0`을 보낸다 (migrate CLI는 0/0). 음수·비정수는 `RangeError`. 클라이언트별 `'error'` 리스너가 있어 서버 측 연결 종료(25P03 등)로 프로세스가 죽지 않는다. 알려진 한계: `DATABASE_URL` 쿼리 파라미터가 풀 설정을 덮어쓸 수 있다 ([프로젝트 현황](PROJECT_STATUS.md)).
 
 **M0 보강에서 해소된 DB 권고**: FK 인덱스, 같은 세션 부모만 허용하는 복합 FK, `blob_variants` 자기 참조 CHECK, pool 서버측 타임아웃, 스키마 drift 검사(`make db-drift`), `character_versions` 가드 트리거. 남은 후속(M2 outbox/`processed_events` 보존, M4 HNSW 필터 검색)은 [프로젝트 현황](PROJECT_STATUS.md).
 
+### 페르소나 soft delete (M1 I2)
+
+마이그레이션 `0003_personas_soft_delete` ([ADR-026](DECISIONS.md)). 스키마 원본은 `packages/db/src/schema/users.ts`.
+
+- `personas.deleted_at timestamptz` (nullable): 삭제 시각. `NULL`이면 활성. 삭제는 복원할 수 없다 (복원 UI/API 없음).
+- 부분 인덱스 `personas_owner_created_idx (owner_id, created_at, id) WHERE deleted_at IS NULL`: 활성 페르소나 목록(`created_at`, `id` 오름차순) 조회용.
+- CHECK `personas_deleted_not_default_check`: `deleted_at IS NULL OR NOT is_default` (삭제된 페르소나는 기본일 수 없다).
+- 기존 부분 유니크 인덱스 `personas_owner_default_uq`(`personas(owner_id) WHERE is_default`)는 **그대로 유지**한다 (옵션 B). CHECK 때문에 삭제된 행은 `is_default=false`이므로 이 인덱스는 사실상 활성 기본만 제한한다.
+- **세션 연결 해제는 앱이 한다**: `chat_sessions.persona_id`는 FK `ON DELETE SET NULL`이지만 soft delete는 행을 지우지 않아 FK 동작이 일어나지 않는다. 그래서 `remove`가 같은 트랜잭션에서 `UPDATE chat_sessions SET persona_id = NULL WHERE persona_id = $id AND owner_id = $owner`를 실행한다 (삭제된 대화 포함).
+- **기본 유일성과 잠금**: 기본 페르소나를 켜는 쓰기(`create`/`update`의 `isDefault: true`)는 트랜잭션 시작 시 `SELECT id FROM users WHERE id = $owner FOR NO KEY UPDATE`로 owner 행을 잠근 뒤 기존 기본을 해제하고 쓴다. 동시에 여러 요청이 기본을 켜도 직렬화되어 `personas_owner_default_uq` 위반(23505)이 나지 않는다 (위반 시 방어적으로 409). `update`는 대상 행을 `FOR UPDATE`로 잠가 없거나 삭제된 경우 쓰기 전에 `not_found`를 돌려준다.
+- **격리 수준 가정**: 저장소는 PostgreSQL 기본 `READ COMMITTED`를 전제로 한다 (명령마다 새 스냅샷을 보므로, owner 행 잠금을 얻은 뒤의 `UPDATE`가 직전 커밋 결과를 본다). 격리 수준을 올리면 이 가정을 다시 검토해야 한다.
+- `sessionCount`: `chat_sessions.deleted_at IS NULL`이고 `characters.deleted_at IS NULL`인 캐릭터에 속한 대화만 센다.
+- **I4 요구사항**: 세션 생성 트랜잭션에서 `persona_id`를 연결할 때 해당 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL` 조건)로 잠가야 한다. `FOR KEY SHARE`로는 soft delete의 `UPDATE`와 충돌하지 않아 삭제된 페르소나에 세션이 연결될 수 있다 ([ADR-026](DECISIONS.md)).
+- **Purger (M7)**: soft delete된 페르소나의 물리 삭제는 M7 Purger가 담당한다 (삭제 전파 검증과 함께). 그전까지 `deleted_at`이 있는 행은 남는다.
+
 ### 로컬 DB 리셋 (M0 보강 이후 1회 필요)
 
-`0001_init`이 초기 M0 구현 이후 재작성되었으므로 그 이전 `0001`을 적용한 로컬 볼륨은 한 번 초기화한다: `docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`. 사용자 데이터가 없는 사전 릴리스 단계라 가능한 방식이다 ([ADR-019](DECISIONS.md)).
+`0001_init`이 초기 M0 구현 이후 재작성되었으므로 그 이전 `0001`을 적용한 로컬 볼륨은 한 번 초기화한다: `docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`. 사용자 데이터가 없는 사전 릴리스 단계라 가능한 방식이다 ([ADR-019](DECISIONS.md), M1 I2의 `0003` 도입으로 `0001` 재생성 정책은 종료됨).
 
 ### 마이그레이션 운영 지침
 
 - **M0 롤백**: Drizzle에는 down 마이그레이션이 없다. 사용자 데이터가 없는 동안에는 `docker compose down -v`(볼륨 파괴)로 초기화하거나 전방 수정(forward-fix) 마이그레이션을 쓴다. `make down`은 `-v`를 쓰지 않는다. 마이그레이터는 대기 중인 마이그레이션을 한 트랜잭션에서 실행하므로 실패 시 전부 롤백된다.
 - **앱은 부팅 시 자동 마이그레이션하지 않는다**. `make migrate`(`runMigrations`)만 적용한다.
+- **`0001` 재생성 정책 종료 (M1 I2)**: `0003`부터 전방 전용(forward-only)이다. 이미 적용된 마이그레이션은 수정·재생성하지 않는다 ([ADR-019](DECISIONS.md) 종료).
+- **`0003` 수동 롤백 메모**: Drizzle에는 down이 없다. 수동으로 되돌리려면 CHECK `personas_deleted_not_default_check`와 인덱스 `personas_owner_created_idx`를 삭제하고 `deleted_at` 컬럼을 삭제한다. 단, 컬럼을 삭제하면 soft delete된 페르소나가 **되살아난다 (모두 `is_default=false`인 비기본 페르소나로)**. 필요하면 먼저 `DELETE FROM personas WHERE deleted_at IS NOT NULL`로 정리한다. soft delete 때 `NULL`로 바뀐 `chat_sessions.persona_id`는 복구되지 않는다.
 - **drift 검사**: `make db-drift`가 임시 복사본에서 `drizzle-kit check`와 `generate </dev/null`을 실행해 스키마(dist)와 커밋된 마이그레이션이 어긋나면 실패한다.
 - **생성 절차**: `drizzle-kit generate`는 빌드된 JS(`dist/schema/index.js`)를 읽는다 (`drizzle.config.ts`의 `schema`). 따라서 `pnpm build` 후 실행. 확장은 `--custom`으로 먼저. 생성된 SQL을 직접 고치지 말고 스키마를 고쳐 재생성(스냅샷 일치).
 - **라이브 데이터 마이그레이션**은 expand → migrate → contract 순서로 한다.
@@ -159,3 +178,4 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 | 2026-11-29 | `packages/db/migrations/0000_extensions.sql` | `CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_trgm;` (custom 마이그레이션) | 불가 (Drizzle는 down 없음. 전방 수정 또는 로컬 볼륨 초기화) |
 | 2026-11-29 | `packages/db/migrations/0001_init.sql` | 26개 테이블, FK(`ALTER TABLE`로 후행), CHECK 기반 enum, HNSW/GIN/부분/유니크 인덱스 일체. **M0 보강에서 재생성됨** (FK 지원 인덱스, `messages_session_id_id_uq` + 복합 FK `messages_session_parent_fk`, `blob_variants_distinct_check`). 초기 M0 시점 버전과 다르므로 기존 볼륨은 리셋 필요 | 불가 (동일) |
 | 2026-11-29 | `packages/db/migrations/0002_character_versions_guard.sql` | 커스텀: `character_versions` BEFORE UPDATE OR DELETE 가드 트리거(`public.character_versions_guard()`). UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부, 캐릭터 삭제 cascade는 허용 | 가능 (`DROP TRIGGER`/`DROP FUNCTION`을 전방 마이그레이션으로 실행. Drizzle down은 없음) |
+| 2026-11-29 | `packages/db/migrations/0003_personas_soft_delete.sql` | `personas.deleted_at` 컬럼, 부분 인덱스 `personas_owner_created_idx (owner_id, created_at, id) WHERE deleted_at IS NULL`, CHECK `personas_deleted_not_default_check`. `personas_owner_default_uq`는 유지. drizzle-kit 생성 (직접 수정 없음) | 부분 가능 (수동 롤백 가능하나 soft delete된 페르소나가 비기본으로 되살아남. Drizzle down은 없음, 위 롤백 메모 참고) |

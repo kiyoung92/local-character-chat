@@ -9,6 +9,7 @@ import { ZodResponseInterceptor } from './common/zod-response.interceptor.js';
 import { EnvModule } from './config/env.module.js';
 import type { ApiRuntimeConfig } from './config/env.module.js';
 import { HealthModule } from './health/health.module.js';
+import { PersonasModule } from './personas/personas.module.js';
 
 const HEALTH_PATH = '/api/health';
 
@@ -37,6 +38,7 @@ export class AppModule {
           },
         }),
         HealthModule,
+        PersonasModule,
       ],
       providers: [
         { provide: APP_FILTER, useClass: ApiExceptionFilter },

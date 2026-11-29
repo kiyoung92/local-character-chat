@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { ApiClientError, fetchJson } from '../src/api/client';
+import { ApiClientError, fetchJson, sendJson, sendNoContent } from '../src/api/client';
 import { fetchHealth } from '../src/api/health';
 import { healthResponse, jsonResponse, stubFetch } from './support';
 
@@ -147,5 +147,185 @@ describe('fetchHealth', () => {
     await fetchHealth(controller.signal);
 
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+  });
+});
+
+describe('sendJson', () => {
+  it('본문이 있으면 JSON으로 직렬화하고 Content-Type: application/json을 보낸다 (fetchJson의 GET 요청 형태는 그대로)', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' }, 201)));
+
+    await expect(sendJson('/api/x', ItemSchema, { method: 'POST', body: { name: '예시' } })).resolves.toEqual({ id: 1, name: 'a' });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/x');
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual({
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{"name":"예시"}',
+      signal: null,
+    });
+  });
+
+  it.each(['POST', 'PATCH', 'PUT'] as const)('%s 메서드를 그대로 보낸다', async (method) => {
+    const fetchMock = stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' })));
+
+    await sendJson('/api/x', ItemSchema, { method, body: { name: 'a' } });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe(method);
+  });
+
+  it('본문이 없으면 Content-Type과 body를 보내지 않는다 (서버는 JSON Content-Type + 빈 본문을 400으로 거부한다)', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' })));
+
+    await sendJson('/api/x', ItemSchema, { method: 'POST' });
+
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual({ method: 'POST', headers: { Accept: 'application/json' }, signal: null });
+    expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty('body');
+  });
+
+  it('빈 객체와 false 같은 falsy 본문도 본문으로 보낸다 (undefined만 본문 없음)', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' })));
+
+    await sendJson('/api/x', ItemSchema, { method: 'PATCH', body: {} });
+    await sendJson('/api/x', ItemSchema, { method: 'PATCH', body: false });
+
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ body: '{}', headers: { 'Content-Type': 'application/json' } });
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ body: 'false', headers: { 'Content-Type': 'application/json' } });
+  });
+
+  it('signal을 전달한다', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' })));
+    const controller = new AbortController();
+
+    await sendJson('/api/x', ItemSchema, { method: 'PATCH', body: {}, signal: controller.signal });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+  });
+
+  it('응답은 스키마로 검증하고 알 수 없는 키는 제거한다', async () => {
+    stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a', extra: true }, 201)));
+
+    await expect(sendJson('/api/x', ItemSchema, { method: 'POST', body: {} })).resolves.toEqual({ id: 1, name: 'a' });
+  });
+
+  it('스키마와 다른 2xx 응답은 kind=schema다', async () => {
+    stubFetch(() => Promise.resolve(jsonResponse({ id: 'x' })));
+
+    const error = await catchClientError(() => sendJson('/api/x', ItemSchema, { method: 'POST', body: {} }));
+
+    expect(error).toMatchObject({ kind: 'schema', status: 200 });
+  });
+
+  it('4xx + ApiError 본문은 kind=http이고 apiError(details 포함)를 담는다', async () => {
+    stubFetch(() => Promise.resolve(jsonResponse({ error: { code: 'VALIDATION_FAILED', message: 'bad', details: [{ path: 'name', message: '이름을 입력하세요.' }] } }, 400)));
+
+    const error = await catchClientError(() => sendJson('/api/x', ItemSchema, { method: 'POST', body: {} }));
+
+    expect(error).toMatchObject({ kind: 'http', status: 400 });
+    expect(error.apiError?.error.details).toEqual([{ path: 'name', message: '이름을 입력하세요.' }]);
+  });
+
+  it('403/409/415 등 상태 코드를 그대로 status에 담는다', async () => {
+    for (const status of [403, 404, 409, 415]) {
+      stubFetch(() => Promise.resolve(jsonResponse({ error: { code: 'X', message: 'x' } }, status)));
+      const error = await catchClientError(() => sendJson('/api/x', ItemSchema, { method: 'POST', body: {} }));
+      expect(error, String(status)).toMatchObject({ kind: 'http', status });
+    }
+  });
+
+  it('상태 503은 fetchJson과 달리 본문이 스키마에 맞아도 오류다 (acceptStatuses 없음)', async () => {
+    stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' }, 503)));
+
+    const error = await catchClientError(() => sendJson('/api/x', ItemSchema, { method: 'POST', body: {} }));
+
+    expect(error.kind).toBe('http');
+  });
+
+  it('fetch 자체가 실패하면 kind=network이고 원인을 cause로 보존한다', async () => {
+    const cause = new TypeError('Failed to fetch');
+    stubFetch(() => Promise.reject(cause));
+
+    const error = await catchClientError(() => sendJson('/api/x', ItemSchema, { method: 'POST', body: {} }));
+
+    expect(error).toMatchObject({ kind: 'network', status: undefined });
+    expect(error.cause).toBe(cause);
+  });
+});
+
+describe('sendNoContent', () => {
+  it('본문 없는 DELETE는 Content-Type과 body 없이 보내고 204면 undefined로 끝난다', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(new Response(null, { status: 204 })));
+
+    await expect(sendNoContent('/api/x/1', { method: 'DELETE' })).resolves.toBeUndefined();
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/x/1');
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual({ method: 'DELETE', headers: { Accept: 'application/json' }, signal: null });
+  });
+
+  it('204 응답의 본문은 읽지 않는다', async () => {
+    const response = new Response(null, { status: 204 });
+    const json = vi.spyOn(response, 'json');
+    const text = vi.spyOn(response, 'text');
+    stubFetch(() => Promise.resolve(response));
+
+    await sendNoContent('/api/x/1', { method: 'DELETE' });
+
+    expect(json).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it('body를 주면 JSON과 Content-Type을 보낸다', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(new Response(null, { status: 204 })));
+
+    await sendNoContent('/api/x/1', { method: 'PUT', body: { a: 1 } });
+
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual({
+      method: 'PUT',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{"a":1}',
+      signal: null,
+    });
+  });
+
+  it('signal을 전달한다', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(new Response(null, { status: 204 })));
+    const controller = new AbortController();
+
+    await sendNoContent('/api/x/1', { method: 'DELETE', signal: controller.signal });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+  });
+
+  it('404 + ApiError 본문은 kind=http, status=404이고 apiError를 담는다', async () => {
+    stubFetch(() => Promise.resolve(jsonResponse({ error: { code: 'NOT_FOUND', message: 'Persona not found' } }, 404)));
+
+    const error = await catchClientError(() => sendNoContent('/api/x/1', { method: 'DELETE' }));
+
+    expect(error).toMatchObject({ kind: 'http', status: 404 });
+    expect(error.apiError).toEqual({ error: { code: 'NOT_FOUND', message: 'Persona not found' } });
+  });
+
+  it('ApiError가 아닌 오류 본문(프록시 502)이면 kind=http이고 apiError가 없다', async () => {
+    stubFetch(() => Promise.resolve(new Response('Bad Gateway', { status: 502 })));
+
+    const error = await catchClientError(() => sendNoContent('/api/x/1', { method: 'DELETE' }));
+
+    expect(error).toMatchObject({ kind: 'http', status: 502, apiError: undefined });
+  });
+
+  it('2xx지만 204가 아니면(예: 200 + 본문) kind=schema다', async () => {
+    stubFetch(() => Promise.resolve(jsonResponse({ ok: true }, 200)));
+
+    const error = await catchClientError(() => sendNoContent('/api/x/1', { method: 'DELETE' }));
+
+    expect(error).toMatchObject({ kind: 'schema', status: 200 });
+    expect(error.message).toContain('instead of 204');
+  });
+
+  it('fetch 자체가 실패하면 kind=network이다', async () => {
+    stubFetch(() => Promise.reject(new TypeError('Failed to fetch')));
+
+    const error = await catchClientError(() => sendNoContent('/api/x/1', { method: 'DELETE' }));
+
+    expect(error.kind).toBe('network');
   });
 });

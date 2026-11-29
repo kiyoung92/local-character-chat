@@ -92,8 +92,8 @@ describe('마이그레이션 적용 (빈 DB)', () => {
     expect(tables).toEqual(EXPECTED_TABLES);
   });
 
-  it('마이그레이션 세 건이 기록된다 (0000 init, 0001 init 보강, 0002 character_versions 가드)', async () => {
-    expect(await appliedMigrationCount()).toBe(3);
+  it('마이그레이션 네 건이 기록된다 (0000 확장, 0001 init, 0002 character_versions 가드, 0003 personas soft delete)', async () => {
+    expect(await appliedMigrationCount()).toBe(4);
   });
 });
 
@@ -165,6 +165,10 @@ describe('인덱스 (pg_indexes)', () => {
 
   it('그 밖의 부분/유니크 인덱스도 설계대로다', async () => {
     expect(await indexDefinition('personas_owner_default_uq')).toContain('WHERE is_default');
+    // 0003: 삭제되지 않은 페르소나 목록용 부분 인덱스 (owner_id, created_at, id)
+    const personasList = await indexDefinition('personas_owner_created_idx');
+    expect(personasList).toContain('USING btree (owner_id, created_at, id)');
+    expect(personasList).toContain('WHERE (deleted_at IS NULL)');
     expect(await indexDefinition('image_generation_outputs_chosen_uq')).toContain('WHERE chosen');
     expect(await indexDefinition('characters_owner_updated_idx')).toContain('WHERE (deleted_at IS NULL)');
     expect(await indexDefinition('chat_sessions_owner_last_active_idx')).toContain('WHERE (deleted_at IS NULL)');
@@ -467,6 +471,29 @@ describe('마이그레이션 재실행 (멱등)', () => {
     await expect(runMigrations(database.client.db)).resolves.toBeUndefined();
 
     expect(await publicTables()).toEqual(before);
-    expect(await appliedMigrationCount()).toBe(3);
+    expect(await appliedMigrationCount()).toBe(4);
+  });
+});
+
+describe('0003 personas soft delete (pg_attribute, pg_constraint)', () => {
+  it('personas.deleted_at은 NULL을 허용하는 timestamptz이고 기본값이 없다', async () => {
+    const result = await database.client.pool.query<{ data_type: string; is_nullable: string; column_default: string | null }>(
+      `SELECT data_type, is_nullable, column_default
+         FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'personas' AND column_name = 'deleted_at'`,
+    );
+    expect(result.rows).toEqual([{ data_type: 'timestamp with time zone', is_nullable: 'YES', column_default: null }]);
+  });
+
+  it('personas_deleted_not_default_check는 삭제된 행이 기본일 수 없다는 CHECK 제약이다', async () => {
+    const result = await database.client.pool.query<{ contype: string; definition: string }>(
+      `SELECT contype::text AS contype, pg_get_constraintdef(oid) AS definition
+         FROM pg_constraint
+        WHERE conrelid = 'personas'::regclass AND conname = 'personas_deleted_not_default_check'`,
+    );
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]?.contype).toBe('c');
+    expect(result.rows[0]?.definition).toContain('deleted_at IS NULL');
+    expect(result.rows[0]?.definition).toContain('NOT is_default');
   });
 });
