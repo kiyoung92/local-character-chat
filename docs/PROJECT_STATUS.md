@@ -6,7 +6,7 @@
 
 - **M0·M0 보강·공개 저장소 전환 보강 커밋 완료**. 다음은 **M1 대화** 착수.
 - 커밋: 공개 저장소에는 전체 이력이 **하나의 초기 커밋**으로 합쳐져 게시되었다. M0 / M0 보강 / 공개 준비 단계 구분은 `docs/features`의 기능 기록에만 남아 있다. 해시는 문서에 적지 않는다.
-- 2026-11-29: GitHub 협업 설정(이슈·PR 템플릿, `SECURITY.md`, 브랜치 모델) 완료, 브랜치 `feature/github-templates`에서 미커밋 ([ADR-021](DECISIONS.md)).
+- 2026-11-29: GitHub 협업 설정(이슈·PR 템플릿, `SECURITY.md`, 브랜치 모델) 완료, 이슈 #1 / PR #2(feature → develop)로 게시, 저장소 설정 적용 완료 ([ADR-021](DECISIONS.md)).
 - 기능 기록: [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md), [M0 기반](features/2026-11-29-m0-foundation.md), [M0 보강](features/2026-11-29-m0-hardening.md), [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md)
 
 > **로컬 DB 리셋 필요**: `0001_init`이 초기 M0 구현 이후 재작성되었으므로 기존 로컬 DB 볼륨은 한 번 초기화해야 한다 (`docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`). [RUNBOOK](design/RUNBOOK.md) 참고.
@@ -38,12 +38,12 @@
 
 ## 다음 할 일
 
-0. **소유자**: 저장소 생성 후 GitHub 설정 수행 (기본 브랜치 `develop`, squash 기본 메시지, 브랜치별 병합 방식 rulesets, Private vulnerability reporting, 브랜치 보호). 체크리스트는 `CLAUDE.md`와 [기록](features/2026-11-29-github-collaboration-setup.md).
+0. **소유자**: PR #2 병합(Squash and merge) 후 로컬 동기화 요청. GitHub 저장소 설정(기본 브랜치 `develop`, 병합 방식, rulesets, Private vulnerability reporting)은 적용 완료.
 1. **M1 대화** 착수: 요구 분석/계획 → Tailwind v4 + shadcn/ui + TanStack Router 도입, `Idempotency-Key` 저장용 테이블(전방 마이그레이션) 추가, 아래 M1 후속 항목 처리.
 
 ## 블로커
 
-없음. (소유자 GitHub 설정은 저장소 생성 후 수행 예정이며 M1 착수를 막지 않는다.)
+없음.
 
 ## 알려진 이슈
 

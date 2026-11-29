@@ -32,7 +32,7 @@ Agent-facing instructions for this repository. This is a **public** repository: 
 These are GitHub settings, not files. Before the repository goes public, the owner should:
 
 - Settings → General → Default branch: **`develop`**. Closing keywords (`Closes #N`) only work in PRs that target the default branch, and issue/PR templates are only used from the default branch. `main` stays the released state.
-- Settings → General → Pull Requests: allow only **Squash merging** (default commit message: "Pull request title and description") and **Merge commits**; disable rebase merging.
+- Settings → General → Pull Requests: allow only **Squash merging** (default commit message: "Pull request title and description") and **Merge commits**; disable rebase merging. Enable "Automatically delete head branches".
 - Repository Settings → sidebar "Security and quality" (older UI: "Security") → **Advanced Security** → "Private vulnerability reporting" → **Enable**. Only available once the repository is public. This is required by `SECURITY.md` (without it reporters have no private channel).
 - Branch protection (rulesets) for `main` and `develop`: require a pull request, block force pushes and deletion. In the pull request rule, set allowed merge methods per branch: `develop` = **Squash** only, `main` = **Merge** only.
 

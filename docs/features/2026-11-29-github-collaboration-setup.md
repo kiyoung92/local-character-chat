@@ -16,7 +16,7 @@
   - 비공개 취약점 신고 전용 `SECURITY.md`.
   - `CLAUDE.md`에 브랜치 모델, 병합 방식, 초안·게시 규칙, 소유자 GitHub 설정 체크리스트 기록.
   - `.gitignore`에 비밀·초안 경로 추가.
-- 비범위: 실제 GitHub 저장소 설정 변경(소유자가 저장소 생성 후 수행), git push, `gh` 쓰기 작업.
+- 비범위: M1 기능, CI 구성. (저장소 생성 후 push, 이슈·PR 생성, 저장소 설정은 소유자 요청으로 별도 수행)
 - 소유자 결정: 초안 먼저 작성 후 요청 시에만 게시("B"), 개선된 템플릿 항목 전부 채택, 아래 브랜치 모델, `develop`을 기본 브랜치로 지정(닫기 키워드는 기본 브랜치를 대상으로 하는 PR에서만 동작하기 때문).
 - 인수 기준
   - 템플릿 구조와 링크 규칙, 개인 정보 부재를 테스트가 검사한다.
@@ -36,13 +36,16 @@
 - `.gitignore`: `/.drafts/`, `.npmrc`, `.yarnrc.yml`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*` 추가. `.npmrc`는 이력에 존재한 적이 없음을 확인했다.
 - `packages/testing/test/infra-config.test.ts`: check-ignore 케이스, 템플릿 구조, 기본 브랜치 선언, 템플릿 내 상대 링크 금지, `.github/`·`SECURITY.md`·`CLAUDE.md`의 개인 정보 스캔 추가.
 
-### 소유자 설정 체크리스트 (저장소 생성 후, 아직 미수행)
+### 저장소 설정 (공개 저장소 생성 후 적용 완료)
 
 - 기본 브랜치를 `develop`으로 지정.
 - squash 병합 기본 메시지를 "Pull request title and description"로 설정.
 - 브랜치별 허용 병합 방식을 rulesets로 제한.
 - Private vulnerability reporting 활성화 (Settings → "Security and quality" → Advanced Security).
-- 브랜치 보호.
+- 브랜치 보호 (`main`·`develop` 모두 PR 필수, 강제 push·삭제 금지; `develop`은 Squash만, `main`은 Merge만 허용).
+- 병합 후 원격 head 브랜치 자동 삭제 (Automatically delete head branches).
+
+위 항목은 소유자 요청에 따라 `gh`(repo edit, REST API rulesets, private-vulnerability-reporting)로 적용했고 API 조회로 확인했다.
 
 ### API·데이터 변경
 
@@ -63,9 +66,9 @@
 
 ## 커밋
 
-미커밋 (브랜치 `feature/github-templates`). 해시는 문서에 적지 않는다.
+브랜치 `feature/github-templates`에서 커밋 후 이슈 #1, PR #2(feature → develop)로 게시. 해시는 문서에 적지 않는다.
 
 ## 후속 작업
 
-- 소유자: 저장소 생성 후 위 설정 체크리스트 수행.
+- 소유자: PR #2 Squash and merge 후 로컬 동기화 요청.
 - 다음 마일스톤: M1 대화.
