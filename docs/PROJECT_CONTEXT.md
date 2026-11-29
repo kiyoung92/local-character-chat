@@ -42,7 +42,7 @@
   - 응답 언어는 캐릭터 버전의 `lang`을 따른다 (요약·사실 추출 언어 동일). 카드 가져오기 시 언어 자동 감지 후 사용자가 확정
 - **참고/검증 환경**: Apple M1 Pro, 통합 메모리 16GB, macOS. Docker Desktop 메모리 약 4GB (성능·메모리 예산의 기준 환경이며 필수 사양은 아니다)
 - **핵심 기능**: 캐릭터/페르소나 관리, 스트리밍 채팅(취소·재개), 메시지 분기(재생성·수정), 계층형 장기 기억, 로어북, Character Card V2/V3 가져오기·내보내기, 아바타 이미지 생성, 선택형 리랭커, 디버그 패널, 안전 필터
-- **현재 구현 수준 (M0)**: 모노레포·엄격 TS/ESLint, docker compose 인프라, DB 스키마 26개 테이블 마이그레이션, env/설정 검증, api(`GET /api/health`), worker 골격(토픽 생성 CLI, 이미지 수동 테스트 CLI), web 상태 페이지(테마 토글 포함), 포트 인터페이스와 `FakeLlmProvider`.
+- **현재 구현 수준 (M0 + M1 PR1 웹 UI 기반, 병합 대기)**: 모노레포·엄격 TS/ESLint, docker compose 인프라, DB 스키마 26개 테이블 마이그레이션, env/설정 검증, api(`GET /api/health`), worker 골격(토픽 생성 CLI, 이미지 수동 테스트 CLI), web 앱 셸(헤더·내비게이션·테마 토글)과 TanStack Router 라우트(홈, 캐릭터·세션·설정 플레이스홀더, `/status` 상태 페이지, 404), 포트 인터페이스와 `FakeLlmProvider`.
 
 ## 기술 스택
 
@@ -60,8 +60,8 @@ M0에서 실제로 해석(resolve)된 버전이다. 의존성 버전은 모두 �
 | 이벤트 | Kafka (이미지 `apache/kafka:4.4.0`, KRaft 단일 브로커, 힙 512MB). 클라이언트 `@confluentinc/kafka-javascript` 1.11.0. transactional outbox는 M3 |
 | Kafka UI | `ghcr.io/kafbat/kafka-ui:v1.5.1` |
 | LLM / 임베딩 | Ollama (호스트 직접 실행, Metal GPU). 기본 `qwen3:8b`(`think:false`), 임베딩 `bge-m3` (dense 1024차원) |
-| 프론트 | React 19.3.1, Vite 8.4.0, `@vitejs/plugin-react` 6.3.0, TanStack Query 5.108.4 |
-| 프론트 UI 스택 (M1부터) | Tailwind CSS v4, shadcn/ui, TanStack Router, react-hook-form + zod, TanStack Virtual, react-markdown + sanitize ([ADR-011](DECISIONS.md)). M0 상태 페이지는 UI 라이브러리 없이 일반 CSS |
+| 프론트 | React 19.3.1, Vite 8.4.0, `@vitejs/plugin-react` 6.3.0, TanStack Query 5.108.4, TanStack Router 1.170.46 (코드 기반 라우팅) |
+| 프론트 UI 스택 (M1부터) | 도입됨 (M1 PR1): Tailwind CSS 4.3.5 + `@tailwindcss/vite` 4.3.5, `class-variance-authority` 0.7.1, `clsx` 2.1.1, `tailwind-merge` 3.7.1, shadcn 방식 컴포넌트(Radix 없이 손으로 vendoring: `Button`, `Card` 등), TanStack Router 1.170.46. 상태 페이지와 `ThemeToggle`도 Tailwind로 전환됨. 미도입(후속 PR): react-hook-form + zod, TanStack Virtual, react-markdown + sanitize ([ADR-011](DECISIONS.md)) |
 | 테마 | 시스템/라이트/다크 토글, localStorage `lcc.theme`, `<html>`의 `.dark` 클래스 ([ADR-012](DECISIONS.md)) |
 | 테스트 | Vitest 5.1.2, unplugin-swc 2.0.0 (@swc/core 1.16.22), testcontainers 12.2.2 (`@testcontainers/postgresql`, `@testcontainers/kafka`), @testing-library/react 16.3.3 / dom 10.4.2 / user-event 14.6.13, jsdom 31.0.1. Playwright는 M1 이후 |
 | 개발 도구 | concurrently 10.0.7, lefthook 2.2.4 (pre-commit) |
@@ -136,7 +136,7 @@ local-character-chat/
 |---|---|
 | `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
 | `apps/worker` (`@lcc/worker`) | NestJS standalone context. 부팅 연결 점검, 하트비트, 시그널 종료. CLI: `create-topics`, `image-test`. consumer/OutboxRelay는 M3 |
-| `apps/web` (`@lcc/web`) | React + Vite 상태 페이지(`src/features/status`), 테마(`src/theme`), API 클라이언트(`src/api`) |
+| `apps/web` (`@lcc/web`) | React + Vite. `src/app`(앱 셸), `src/routes`(코드 기반 라우트 트리, `id-params.ts`의 UUID 검증 파라미터), `src/router.ts`(`createAppRouter`), `src/components/ui`(shadcn 방식 `button`, `card`)와 `src/components`(`EmptyState`, `PlaceholderPage`), `src/lib`(`cn`), `src/features`(`home`, `characters`, `sessions`, `settings`, `not-found`, `status`), 테마(`src/theme`), API 클라이언트(`src/api`), 스타일(`src/styles.css`: Tailwind 토큰) |
 | `packages/shared` (`@lcc/shared`) | 순수 zod: 브랜드 ID, enum 배열, `Result`, 이벤트 envelope, health/ApiError DTO, 설정, models/topics yaml 스키마 |
 | `packages/core` (`@lcc/core`) | 포트(인터페이스) 18개. 구현 없음. `@lcc/shared`만 의존 |
 | `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI |

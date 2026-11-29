@@ -1,450 +1,139 @@
-/* 색은 CSS 변수로 정의한다. <html>의 .dark 클래스로 다크 테마를 적용한다 (M1 Tailwind v4와 같은 클래스). */
+@import 'tailwindcss';
+
+/* 다크 테마는 <html>의 .dark 클래스로 적용한다 (index.html 인라인 스크립트와 useTheme가 토글한다) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* 디자인 토큰 (shadcn/ui 이름 체계). 실제 색 값은 여기서만 정의하고 Tailwind에는 @theme inline으로 연결한다.
+   상태 색은 Tailwind의 --color-* 네임스페이스와 겹치지 않도록 --status-* 이름을 쓴다. */
 :root {
   color-scheme: light;
-  --color-bg: #f6f7f9;
-  --color-surface: #ffffff;
-  --color-text: #1a1b1f;
-  --color-text-muted: #50555f;
-  --color-border: #d3d6dd;
-  --color-accent: #1d4ed8;
-  --color-accent-text: #ffffff;
-  --color-focus: #1d4ed8;
+  --background: #f6f7f9;
+  --foreground: #1a1b1f;
+  --card: #ffffff;
+  --card-foreground: #1a1b1f;
+  --popover: #ffffff;
+  --popover-foreground: #1a1b1f;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #eceef2;
+  --secondary-foreground: #3c414c;
+  --muted: #eceef2;
+  --muted-foreground: #50555f;
+  --accent: #eceef2;
+  --accent-foreground: #1a1b1f;
+  /* 흰 글자 대비 약 8.6:1 */
+  --destructive: #8f1717;
+  --destructive-foreground: #ffffff;
+  --border: #d3d6dd;
+  --input: #d3d6dd;
+  --ring: #1d4ed8;
 
-  --color-ok-fg: #0d5527;
-  --color-ok-bg: #e1f4e7;
-  --color-warn-fg: #713f00;
-  --color-warn-bg: #fff0d1;
-  --color-down-fg: #8f1717;
-  --color-down-bg: #fde6e6;
-  --color-neutral-fg: #3c414c;
-  --color-neutral-bg: #eceef2;
+  --status-ok-fg: #0d5527;
+  --status-ok-bg: #e1f4e7;
+  --status-warn-fg: #713f00;
+  --status-warn-bg: #fff0d1;
+  --status-down-fg: #8f1717;
+  --status-down-bg: #fde6e6;
+  --status-neutral-fg: #3c414c;
+  --status-neutral-bg: #eceef2;
 
-  --radius: 8px;
+  --radius: 0.5rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #121317;
+  --foreground: #ececf1;
+  --card: #1b1d23;
+  --card-foreground: #ececf1;
+  --popover: #1b1d23;
+  --popover-foreground: #ececf1;
+  --primary: #8ab4ff;
+  --primary-foreground: #0b1530;
+  --secondary: #2a2d36;
+  --secondary-foreground: #cbced6;
+  --muted: #2a2d36;
+  --muted-foreground: #a8acb7;
+  --accent: #2a2d36;
+  --accent-foreground: #ececf1;
+  /* 흰 글자 대비 약 5.0:1 */
+  --destructive: #c53030;
+  --destructive-foreground: #ffffff;
+  --border: #363a46;
+  --input: #363a46;
+  --ring: #8ab4ff;
+
+  --status-ok-fg: #86e3a8;
+  --status-ok-bg: #12301e;
+  --status-warn-fg: #ffc86e;
+  --status-warn-bg: #3a2a0c;
+  --status-down-fg: #ffa3a3;
+  --status-down-bg: #3d1515;
+  --status-neutral-fg: #cbced6;
+  --status-neutral-bg: #2a2d36;
+}
+
+/* 토큰을 Tailwind 유틸리티(bg-background, text-status-ok-fg 등)로 노출한다 */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-status-ok-fg: var(--status-ok-fg);
+  --color-status-ok-bg: var(--status-ok-bg);
+  --color-status-warn-fg: var(--status-warn-fg);
+  --color-status-warn-bg: var(--status-warn-bg);
+  --color-status-down-fg: var(--status-down-fg);
+  --color-status-down-bg: var(--status-down-bg);
+  --color-status-neutral-fg: var(--status-neutral-fg);
+  --color-status-neutral-bg: var(--status-neutral-bg);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@theme {
   --font-sans:
     system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 }
 
-:root.dark {
-  color-scheme: dark;
-  --color-bg: #121317;
-  --color-surface: #1b1d23;
-  --color-text: #ececf1;
-  --color-text-muted: #a8acb7;
-  --color-border: #363a46;
-  --color-accent: #8ab4ff;
-  --color-accent-text: #0b1530;
-  --color-focus: #8ab4ff;
+@layer base {
+  * {
+    @apply border-border;
+  }
 
-  --color-ok-fg: #86e3a8;
-  --color-ok-bg: #12301e;
-  --color-warn-fg: #ffc86e;
-  --color-warn-bg: #3a2a0c;
-  --color-down-fg: #ffa3a3;
-  --color-down-bg: #3d1515;
-  --color-neutral-fg: #cbced6;
-  --color-neutral-bg: #2a2d36;
-}
+  body {
+    @apply bg-background text-foreground font-sans;
+    line-height: 1.5;
+  }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+  /* 모든 포커스 가능한 요소에 보이는 포커스 링을 둔다 */
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
 
-body {
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-text);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.5;
-}
-
-code {
-  font-family: var(--font-mono);
-  font-size: 0.9em;
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-/* 레이아웃 */
-.app {
-  min-height: 100vh;
-}
-
-.app-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
-}
-
-.app-header__title {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.app-main {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 24px;
-}
-
-/* 테마 토글 (세그먼트 컨트롤) */
-.theme-toggle {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: center;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.theme-toggle__legend {
-  float: left;
-  padding: 0;
-  margin-right: 4px;
-  font-size: 0.875rem;
-  color: var(--color-text-muted);
-}
-
-.theme-toggle__options {
-  display: inline-flex;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.theme-toggle__option {
-  position: relative;
-  display: inline-flex;
-}
-
-.theme-toggle__option + .theme-toggle__option {
-  border-left: 1px solid var(--color-border);
-}
-
-.theme-toggle__input {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.theme-toggle__label {
-  padding: 6px 12px;
-  font-size: 0.875rem;
-  color: var(--color-text);
-  background: var(--color-surface);
-}
-
-.theme-toggle__input:checked + .theme-toggle__label {
-  background: var(--color-accent);
-  color: var(--color-accent-text);
-  font-weight: 600;
-}
-
-/* 포커스 표시: 그룹 바깥 링(헤더 배경과 대비) + 옵션 안쪽 링(선택 채움과 대비).
-   옵션 컨테이너가 overflow: hidden이라 옵션 자체에 양수 offset 외곽선을 그리면 잘린다. */
-.theme-toggle__options:has(.theme-toggle__input:focus-visible) {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-.theme-toggle__input:focus-visible + .theme-toggle__label {
-  outline: none;
-  box-shadow: inset 0 0 0 3px var(--color-focus);
-}
-
-.theme-toggle__input:checked:focus-visible + .theme-toggle__label {
-  /* 선택 채움(accent) 안쪽에 accent-text 색 링을 2px 간격을 두고 그린다 */
-  box-shadow:
-    inset 0 0 0 2px var(--color-accent),
-    inset 0 0 0 4px var(--color-accent-text);
-}
-
-.theme-toggle__current {
-  font-size: 0.875rem;
-  color: var(--color-text-muted);
-}
-
-/* 버튼 */
-.button {
-  min-height: 40px;
-  padding: 8px 16px;
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius);
-  background: var(--color-accent);
-  color: var(--color-accent-text);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.button:disabled {
-  cursor: progress;
-  opacity: 0.75;
-}
-
-/* 상태 페이지 */
-.status-page__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.status-page__title {
-  margin: 0;
-  font-size: 1.5rem;
-}
-
-.status-page__summary {
-  margin: 16px 0 24px;
-}
-
-.status-page__loading,
-.status-page__checked-at {
-  margin: 8px 0 0;
-  color: var(--color-text-muted);
-}
-
-.status-page__overall {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: center;
-  margin: 0;
-  font-size: 1.125rem;
-}
-
-.status-page__overall-label {
-  font-weight: 600;
-}
-
-.status-page__group-title {
-  margin: 24px 0 12px;
-  font-size: 1.125rem;
-}
-
-/* 상태 배지: 텍스트 + 기호 + 색 */
-.status-badge {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  padding: 2px 10px;
-  border: 1px solid currentcolor;
-  border-radius: 999px;
-  font-size: 0.875rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.status-badge--ok {
-  color: var(--color-ok-fg);
-  background: var(--color-ok-bg);
-}
-
-.status-badge--warn {
-  color: var(--color-warn-fg);
-  background: var(--color-warn-bg);
-}
-
-.status-badge--down {
-  color: var(--color-down-fg);
-  background: var(--color-down-bg);
-}
-
-.status-badge--neutral {
-  color: var(--color-neutral-fg);
-  background: var(--color-neutral-bg);
-}
-
-.status-badge__symbol {
-  font-size: 0.75em;
-}
-
-/* 오래된(마지막 성공) 응답 표시: 텍스트 라벨 + 점선 테두리. 글자 대비는 낮추지 않는다. */
-.status-page__stale-tag {
-  display: inline-flex;
-  padding: 2px 10px;
-  border: 1px dashed currentcolor;
-  border-radius: 999px;
-  background: var(--color-neutral-bg);
-  color: var(--color-neutral-fg);
-  font-size: 0.875rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.status-page--stale .status-badge,
-.status-page--stale .component-row {
-  border-style: dashed;
-}
-
-.status-page--stale .component-row {
-  border-color: var(--color-text-muted);
-}
-
-/* 오류 안내 */
-.alert {
-  margin-top: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--color-down-fg);
-  border-radius: var(--radius);
-  background: var(--color-down-bg);
-  color: var(--color-down-fg);
-}
-
-.alert p {
-  margin: 0;
-}
-
-.alert__title {
-  font-weight: 700;
-}
-
-.alert__description,
-.alert__meta {
-  margin-top: 4px;
-}
-
-/* 구성 요소 목록 */
-.component-list {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.component-row {
-  padding: 16px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-}
-
-.component-row__header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.component-row__name {
-  margin: 0;
-  font-size: 1rem;
-}
-
-.component-row__meta {
-  display: grid;
-  gap: 4px;
-  margin: 8px 0 0;
-}
-
-.component-row__meta-item {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
-}
-
-.component-row__meta-item dt {
-  min-width: 5em;
-  color: var(--color-text-muted);
-}
-
-.component-row__meta-item dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.component-row__meta-item--error dd {
-  color: var(--color-down-fg);
-}
-
-/* Ollama 모델 목록 */
-.ollama {
-  margin-top: 12px;
-}
-
-.ollama__version {
-  margin: 0 0 8px;
-}
-
-.ollama__version-label,
-.ollama__empty {
-  color: var(--color-text-muted);
-}
-
-.ollama__empty {
-  margin: 0;
-}
-
-.ollama__table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9375rem;
-}
-
-.ollama__table th,
-.ollama__table td {
-  padding: 6px 8px;
-  border-top: 1px solid var(--color-border);
-  text-align: left;
-  vertical-align: middle;
-}
-
-.ollama__table thead th {
-  border-top: 0;
-  color: var(--color-text-muted);
-  font-weight: 600;
-}
-
-.ollama__model {
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-
-.ollama__default {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 0 6px;
-  border: 1px solid var(--color-accent);
-  border-radius: 4px;
-  color: var(--color-text);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-@media (max-width: 480px) {
-  .app-header,
-  .app-main {
-    padding-left: 16px;
-    padding-right: 16px;
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
   }
 }

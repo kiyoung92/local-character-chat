@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> M0(2026-11-29)에서 구현된 부분: 모노레포·패키지 구조, 인프라(compose), DB 스키마·마이그레이션, 설정 로더, api(`GET /api/health`), worker 골격, web 상태 페이지, 포트 인터페이스와 Fake. 그 외(채팅 흐름, GPU 스케줄러, 안전 정책, 이벤트 소비 등)는 **합의된 설계이며 아직 구현되지 않았다**. 각 절에 구현 여부를 표기한다.
+> M0(2026-11-29)에서 구현된 부분: 모노레포·패키지 구조, 인프라(compose), DB 스키마·마이그레이션, 설정 로더, api(`GET /api/health`), worker 골격, web 상태 페이지(M1 PR1에서 `/status` 라우트로 이동, 앱 셸·라우터 추가), 포트 인터페이스와 Fake. 그 외(채팅 흐름, GPU 스케줄러, 안전 정책, 이벤트 소비 등)는 **합의된 설계이며 아직 구현되지 않았다**. 각 절에 구현 여부를 표기한다.
 
 ## 시스템 구성도
 
@@ -39,7 +39,7 @@ flowchart LR
 |---|---|
 | `apps/api` | Fastify 리스너(`API_HOST:API_PORT`, 전역 접두사 `api`, CORS 없음, **Host 허용 목록** `onRequest` 훅: 허용 외 Host는 421, 아래 "Host 허용 목록과 프록시 계층" 참고, 부팅 시 `topics.yaml` 검증), `GET /api/health`, `ZodValidationPipe`, `@ZodResponse` + `ZodResponseInterceptor`, 전역 `ApiExceptionFilter`, nestjs-pino(`authorization`/`cookie` redact). SIGTERM/SIGINT 명시 핸들러로 정상 종료(종료 코드 0). 마이그레이션은 부팅 시 자동 실행하지 않는다 |
 | `apps/worker` | `NestFactory.createApplicationContext`. 부팅 시 env·YAML 검증 → Postgres `SELECT 1` → idempotent producer 연결 → 토픽 대조(누락 시 경고, 비치명) → `worker ready` 로그. ref된 30초 하트비트로 프로세스 유지. 시그널 시 하트비트 해제 → producer/admin 해제 → `pool.end()` → 종료 0. 연결 단계별 10초 타임아웃, 실패 시 종료 1. consumer·OutboxRelay 없음 |
-| `apps/web` | 단일 페이지 상태 화면(라우터 없음), 10초 자동 갱신, 테마 토글(시스템/라이트/다크) |
+| `apps/web` | M0: 단일 페이지 상태 화면, 10초 자동 갱신, 테마 토글(시스템/라이트/다크). M1 PR1: TanStack Router 코드 기반 라우팅(`src/router.ts`의 `createAppRouter`, `src/routes/route-tree.ts`): `/`, `/characters/new`, `/characters/$id`, `/characters/$id/edit`, `/sessions/$id`, `/settings`, `/status`. 알 수 없는 경로와 UUID 형식이 아닌 `$id`는 404(API 호출 없음). 상태 화면은 `/status`로 이동했고 나머지 화면은 정적 플레이스홀더 ([ADR-011](DECISIONS.md)) |
 | `packages/*` | `shared`(zod), `core`(포트 18개), `db`(Drizzle), `adapters`(설정·Ollama·Kafka), `testing`(Fake·스텁·컨테이너 헬퍼) |
 
 ### 패키지 의존 방향

@@ -32,7 +32,7 @@
 - `.github/pull_request_template.md`: feature/* → develop 기본 PR 템플릿. `Closes #N`, 검증 표, 공개 저장소 체크리스트 포함.
 - `.github/PULL_REQUEST_TEMPLATE/release.md`: develop → main 릴리스 PR 템플릿.
 - `SECURITY.md`: 비공개 취약점 신고만 받는다. 로컬 전용 보안 가정을 명시.
-- `CLAUDE.md`(영어): 브랜치 모델 `main`(릴리스) / `develop`(통합, GitHub 기본 브랜치) / `feature/<short-title>`. feature → develop은 Squash and merge, develop → main은 Create a merge commit. 병합은 소유자가 수행. 이슈·PR 본문 초안은 루트 `/.drafts/`(gitignore)에 쓰고, git push·`gh` 쓰기는 사용자의 명시적 요청이 있을 때만 수행. 병합 후 로컬 동기화와 squash 병합 브랜치의 안전한 삭제(MERGED 상태와 `headRefOid` 확인). 소유자 GitHub 설정 체크리스트.
+- `CLAUDE.md`(영어): 브랜치 모델 `main`(릴리스) / `develop`(통합, GitHub 기본 브랜치) / `feature/<short-title>`. feature → develop은 Squash and merge, develop → main은 Create a merge commit. 병합은 소유자가 수행. (대체됨 2026-11-29, [ADR-021](../DECISIONS.md), [M1 웹 UI 기반](2026-11-29-m1-web-ui-foundation.md): 사용자가 특정 PR의 병합을 명시적으로 요청한 경우에만 Claude가 병합한다. `CLAUDE.md`에 반영됨.) 이슈·PR 본문 초안은 루트 `/.drafts/`(gitignore)에 쓰고, git push·`gh` 쓰기는 사용자의 명시적 요청이 있을 때만 수행. 병합 후 로컬 동기화와 squash 병합 브랜치의 안전한 삭제(MERGED 상태와 `headRefOid` 확인). 소유자 GitHub 설정 체크리스트.
 - `.gitignore`: `/.drafts/`, `.npmrc`, `.yarnrc.yml`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*` 추가. `.npmrc`는 이력에 존재한 적이 없음을 확인했다.
 - `packages/testing/test/infra-config.test.ts`: check-ignore 케이스, 템플릿 구조, 기본 브랜치 선언, 템플릿 내 상대 링크 금지, `.github/`·`SECURITY.md`·`CLAUDE.md`의 개인 정보 스캔 추가.
 

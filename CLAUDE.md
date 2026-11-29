@@ -52,7 +52,7 @@ Before any `gh ... --body-file`, re-read the draft and check it against the publ
 4. **Implement, verify, and commit** on the feature branch following the delivery workflow in the global instructions. Commit messages are short Korean summaries; append `(#<issue>)` when the issue number is known.
 5. **PR draft.** Write `.drafts/pr-<short-title>.md` from `.github/pull_request_template.md`. The `관련 이슈` section must contain `Closes #<issue>` with the real number (if the issue is not registered yet, leave `Closes #` and say so). Keep every heading, write `없음` where a section does not apply, and drop the template's HTML comments (with the squash setting the PR body becomes the commit body on `develop`). Fill the verification table only with results that actually ran, including each reviewer verdict.
 6. **Push and open the PR (on request).** `git push -u origin feature/<short-title>`, then `gh pr create --base develop --head feature/<short-title> --title "<Korean title>" --body-file .drafts/pr-<short-title>.md`. Report the PR URL.
-7. **Merge (owner, or Claude on explicit request).** When asked, first confirm `gh pr view <number> --json state,mergeable,mergeStateStatus,headRefOid` shows `OPEN`, `MERGEABLE`, `CLEAN`, and `headRefOid` equals `git rev-parse feature/<short-title>`. Then merge with the method the target branch allows: `gh pr merge <number> --squash` into `develop`, `gh pr merge <number> --merge` into `main`. Report the merge commit and whether the linked issue closed. If any check fails, report it instead of merging.
+7. **Merge (owner, or Claude on explicit request).** When asked, first confirm `gh pr view <number> --json state,mergeable,mergeStateStatus,headRefOid` shows `OPEN`, `MERGEABLE`, `CLEAN`, and `headRefOid` equals `git rev-parse <head branch>` (`feature/<short-title>`, or `develop` for a release). Then merge with the method the target branch allows: `gh pr merge <number> --squash` into `develop`, `gh pr merge <number> --merge` into `main`. Report the merge commit and whether the linked issue closed. If any check fails, report it instead of merging.
 8. **After the merge**, sync (Claude does this right after its own merge, or when the user asks after an owner merge):
    ```sh
    git fetch --prune origin
@@ -67,7 +67,7 @@ Before any `gh ... --body-file`, re-read the draft and check it against the publ
 
 - Only when the user asks. Draft `.drafts/release-<name>.md` from `.github/PULL_REQUEST_TEMPLATE/release.md`, listing every feature PR included since the last release. Keep every heading and drop the template's HTML comments.
 - On request: `gh pr create --base main --head develop --title "<Korean title>" --body-file .drafts/release-<name>.md`.
-- Merge with a merge commit as in step 7 (owner, or Claude on explicit request), then sync as in step 8. `develop` is then one merge commit behind `main`; this is expected and needs no action (the next release merges cleanly). Do not push to `develop` directly.
+- Merge with a merge commit as in step 7 (owner, or Claude on explicit request), then run only the sync commands of step 8 (there is no feature branch to delete). `develop` is then one merge commit behind `main`; this is expected and needs no action (the next release merges cleanly). Do not push to `develop` directly.
 
 ## Docs
 

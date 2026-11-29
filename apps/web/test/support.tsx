@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import type { RenderResult } from '@testing-library/react';
 import type { HealthResponse } from '@lcc/shared';
@@ -6,12 +7,36 @@ import { ModelProfileIdSchema } from '@lcc/shared';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
 
+import { createAppRouter } from '../src/router';
+
 // web 테스트 공통 헬퍼
 
 export function renderWithQuery(ui: ReactElement): RenderResult & { readonly queryClient: QueryClient } {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const result = render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
   return Object.assign(result, { queryClient });
+}
+
+// 실제 앱과 같은 라우트 트리(createAppRouter)를 메모리 히스토리로 렌더링한다.
+// 초기 로드를 마친 뒤 렌더링하므로 반환 직후 첫 화면을 바로 조회할 수 있다.
+export async function renderAppAt(path: string): Promise<RenderResult & { readonly queryClient: QueryClient; readonly router: ReturnType<typeof createAppRouter> }> {
+  // jsdom은 window.scrollTo를 구현하지 않아 라우터의 스크롤 복원이 경고를 쏟아낸다. 빈 함수로 대체한다 (setup이 매 테스트 뒤 복원).
+  vi.stubGlobal('scrollTo', vi.fn());
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const history = createMemoryHistory({ initialEntries: [path] });
+  const router = createAppRouter({ queryClient, history });
+  await router.load();
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return Object.assign(result, { queryClient, router });
+}
+
+// 호출되면 안 되는 화면용 fetch 대역: 호출 시 거부하고, 호출 횟수는 mock으로 확인한다
+export function stubNoFetch() {
+  return stubFetch(() => Promise.reject(new Error('unexpected fetch call')));
 }
 
 export function healthResponse(overrides: Partial<HealthResponse['components']> & { readonly status?: HealthResponse['status'] } = {}): HealthResponse {
