@@ -219,7 +219,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 배경: 공개 저장소 협업을 위해 브랜치·병합·이슈/PR 작성 규칙이 필요하다. GitHub의 닫기 키워드(`Closes #N`)는 기본 브랜치를 대상으로 하는 PR에서만 이슈를 닫는다. 또한 에이전트가 외부에 보이는 쓰기 작업을 임의로 수행하지 않아야 한다.
 - 결정:
   1. 브랜치: `main`(릴리스됨), `develop`(통합, GitHub 기본 브랜치), `feature/<short-title>`.
-  2. 병합: feature → develop은 Squash and merge, develop → main은 Create a merge commit. 병합은 소유자가 수행한다.
+  2. 병합: feature → develop은 Squash and merge, develop → main은 Create a merge commit. 병합은 소유자가 수행한다. (2026-11-29 변경: 사용자가 특정 PR의 병합을 명시적으로 요청하면 Claude가 상태 확인 후 대상 브랜치에 허용된 방식으로 병합하고 바로 로컬 동기화한다. rulesets 우회와 `--admin`은 금지.)
   3. 이슈·PR 본문은 Claude가 루트 `/.drafts/`(gitignore)에 초안으로 작성한다. git push와 `gh` 쓰기 작업은 사용자의 명시적 요청이 있을 때만 수행한다 (소유자 결정 "B").
   4. 병합 후 로컬 동기화와 squash 병합 브랜치 삭제는 MERGED 상태와 `headRefOid`를 확인한 뒤에만 한다.
   5. 소유자가 저장소에서 설정할 항목(기본 브랜치, squash 기본 메시지, 브랜치별 병합 방식 rulesets, Private vulnerability reporting, 브랜치 보호)은 `CLAUDE.md`에 체크리스트로 둔다.

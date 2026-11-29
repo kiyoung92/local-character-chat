@@ -159,7 +159,7 @@ local-character-chat/
 - env/설정 검증 실패 시 변수 이름과 문제만 출력하고 **값은 절대 출력하지 않는다** (종료 코드 1).
 - 커밋 훅(lefthook pre-commit: `pnpm typecheck` → eslint `--max-warnings 0` on staged)과 `make test` 첫 단계(typecheck + lint)로 강제한다.
 - 테스트 파일 명명 규칙은 [테스트 전략](TESTING.md) 참고.
-- 브랜치 모델: `main`(릴리스) / `develop`(통합, GitHub 기본 브랜치) / `feature/<short-title>`. feature → develop은 Squash and merge, develop → main은 Create a merge commit, 병합은 소유자가 한다 ([ADR-021](DECISIONS.md)).
+- 브랜치 모델: `main`(릴리스) / `develop`(통합, GitHub 기본 브랜치) / `feature/<short-title>`. feature → develop은 Squash and merge, develop → main은 Create a merge commit, 병합은 소유자가 하거나, 사용자가 해당 PR 병합을 명시적으로 요청할 때만 Claude가 한다 ([ADR-021](DECISIONS.md)).
 - GitHub 템플릿: `.github/ISSUE_TEMPLATE/`(feature, bug, task, 빈 이슈 비활성화), `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/release.md`. 한국어, 템플릿 내 상대 링크 금지. 취약점 신고는 `SECURITY.md`(비공개 신고 전용).
 - 이슈·PR 초안은 루트 `/.drafts/`(gitignore)에 쓰고, push·`gh` 쓰기는 사용자가 명시적으로 요청할 때만 한다. 상세는 `CLAUDE.md`.
 
