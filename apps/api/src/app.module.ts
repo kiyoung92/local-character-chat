@@ -10,7 +10,9 @@ import { ZodResponseInterceptor } from './common/zod-response.interceptor.js';
 import { EnvModule } from './config/env.module.js';
 import type { ApiRuntimeConfig } from './config/env.module.js';
 import { HealthModule } from './health/health.module.js';
+import { ModelsModule } from './models/models.module.js';
 import { PersonasModule } from './personas/personas.module.js';
+import { SessionsModule } from './sessions/sessions.module.js';
 
 const HEALTH_PATH = '/api/health';
 
@@ -41,6 +43,8 @@ export class AppModule {
         HealthModule,
         PersonasModule,
         CharactersModule,
+        SessionsModule,
+        ModelsModule,
       ],
       providers: [
         { provide: APP_FILTER, useClass: ApiExceptionFilter },

@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> **구현 상태**: `GET /api/health`(M0), `/api/personas` CRUD(M1 I2), `/api/characters` CRUD·버전 발행·토큰 추정(M1 I3)이 구현되었다. 아래 엔드포인트 표의 나머지는 합의된 목록이며 미구현이다.
+> **구현 상태**: `GET /api/health`(M0), `/api/personas` CRUD(M1 I2), `/api/characters` CRUD·버전 발행·토큰 추정(M1 I3), `/api/sessions` 생성·목록·조회·수정·삭제와 `GET /api/sessions/:id/messages`, `GET /api/models`(M1 I4)가 구현되었다. 아래 엔드포인트 표의 나머지(메시지 전송·SSE 등)는 합의된 목록이며 미구현이다.
 >
 > 합의된 엔드포인트 목록이다. 요청/응답 스키마 세부는 `packages/shared`의 zod 스키마가 단일 원천이며 M1 이후 구현과 함께 이 문서를 보강한다 (현재 미작성 항목은 `미정`).
 
@@ -13,7 +13,7 @@
 - 요청/응답 검증: zod + `ZodValidationPipe` (`packages/shared`).
 - 메시지 전송은 `Idempotency-Key` 헤더 필수. 중복이면 기존 `generationId` 반환. (저장 테이블은 I6에서 추가한다. I2에서는 도입하지 않았다.)
 - 스트리밍: SSE. `Last-Event-ID`로 재개. 이벤트 순서: `meta` → `token` × N → `done` | `blocked` | `error`.
-- 버저닝: URL 버전 없음 (`/api` 접두사만). 페이지네이션: 메시지 목록은 `?before=` 커서 방식 (세부는 M1에서 확정, 미정).
+- 버저닝: URL 버전 없음 (`/api` 접두사만). 페이지네이션: 메시지 목록은 `?before=` 커서 방식으로 예정이며 세부는 I6에서 확정한다. **I4에서는 `?before=`/`?limit=`을 예약만 하고 400으로 거부한다** (`GET /api/sessions/:id/messages` 절 참고). 세션 목록은 `?limit=`(1~200)만 지원한다.
 - **CORS 없음**: 브라우저는 Vite dev 서버 프록시(`/api` → `127.0.0.1:3000`)로 접근한다.
 - 서버는 기본 `127.0.0.1`에만 바인딩한다 (`API_HOST`).
 - **Host 허용 목록 (M0 보강)**: 모든 요청에 `onRequest` 훅이 적용된다. Host 헤더가 허용 목록에 없거나 없으면 라우팅 전에 **421** `MISDIRECTED_REQUEST`로 거부한다 (DNS rebinding 방어). 허용: `127.0.0.1`/`localhost` × (`API_PORT`, `WEB_DEV_PORT`), 루프백 `API_HOST`(IPv6는 `[::1]:포트`)와 `API_PORT`의 조합, 포트가 80이면 포트 없는 형태. 대소문자 무시. `/api/health`를 포함한 모든 경로에 적용. 아키텍처 설명: [아키텍처](ARCHITECTURE.md).
@@ -74,8 +74,8 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 | `BAD_REQUEST` | 400 | 그 외 잘못된 요청 (`HttpException` 매핑) |
 | `FORBIDDEN` | 403 | 변경 요청 가드 거부: `Origin` 불일치 또는 `Origin` 없이 `Sec-Fetch-Site`가 same-origin/none이 아님. 본문 `message`는 `Cross-site request rejected` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | 본문이 있는데 `Content-Type`이 `application/json`이 아님. `message`는 `Content-Type must be application/json` |
-| `NOT_FOUND` | 404 | 존재하지 않는 경로/리소스. 페르소나는 `Persona not found`, 캐릭터는 `Character not found` |
-| `CONFLICT` | 409 | 동시 변경 충돌. 페르소나는 `Persona was changed concurrently` (방어적 경로, 아래 참고). 캐릭터 버전 발행은 `Character version is out of date` (기준 버전이 현재 버전과 다름, `details` 없음) |
+| `NOT_FOUND` | 404 | 존재하지 않는 경로/리소스. 페르소나는 `Persona not found`, 캐릭터는 `Character not found`, 대화는 `Session not found` |
+| `CONFLICT` | 409 | 동시 변경 충돌. 페르소나는 `Persona was changed concurrently` (방어적 경로, 아래 참고). 캐릭터 버전 발행과 대화 생성은 `Character version is out of date` (기준 버전이 현재 버전과 다름, `details` 없음) |
 | `PAYLOAD_TOO_LARGE` | 413 | 요청 본문이 4 MiB 초과. `message`는 `Request body is too large` |
 | `MISDIRECTED_REQUEST` | 421 | Host 헤더가 허용 목록에 없음 (`apps/api/src/common/host-allowlist.ts`). 본문: `{ "error": { "code": "MISDIRECTED_REQUEST", "message": "Request host is not allowed" } }` |
 | `INTERNAL` | 500 | 알 수 없는 예외. 스택 없이 일반 메시지 |
@@ -106,9 +106,9 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET/POST | `/api/sessions` | 목록 / 생성 (인사말 선택) |
-| GET/PATCH/DELETE | `/api/sessions/:id` | 조회 / 모델·리랭크 모드 변경 / 삭제 |
-| GET | `/api/sessions/:id/messages` | 활성 경로 (`?before=`) |
+| GET/POST | `/api/sessions` | 목록(`?characterId=`, `?limit=`) / 생성 (인사말 선택) (구현됨, M1 I4) |
+| GET/PATCH/DELETE | `/api/sessions/:id` | 조회 / **제목·모델만 수정** (리랭크 모드는 M6 전까지 계약에 없어 400) / 삭제(soft delete) (구현됨, M1 I4) |
+| GET | `/api/sessions/:id/messages` | 활성 경로 (구현됨, M1 I4. `?before=`/`?limit=`은 I6 전까지 400) |
 | POST | `/api/sessions/:id/messages` | 전송 → `{ generationId }` (`Idempotency-Key` 필수) |
 | GET | `/api/generations/:id/stream` | SSE (`Last-Event-ID` 재개) |
 | POST | `/api/generations/:id/cancel` | 중단 |
@@ -139,7 +139,7 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/api/models` | 레지스트리 + 설치 여부 |
+| GET | `/api/models` | 레지스트리 + 설치 여부 (구현됨, M1 I4) |
 | GET/PUT | `/api/settings` | 전역 설정 |
 | GET | `/api/debug/turns/:messageId` | 트레이스·파생 작업 상태 |
 | GET/POST | `/api/ops/dlq`, `/api/ops/dlq/:id/replay` | DLQ 조회 / 재처리 |
@@ -301,6 +301,90 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 - 에러: 400, 403, 413, 415. `GET /api/characters/token-estimate`는 `:id` 경로로 해석되어 400 "Invalid UUID"
 - 예시: 요청 `{ "description": "예시 설명" }` → 200 `{ "tokens": 4, "method": "tokenizer", "tokenizer": "Qwen/Qwen3-8B", "budget": 3000 }` (값은 예시)
 
+### 대화(세션) (M1 I4)
+
+스키마 단일 원천은 `packages/shared/src/sessions.ts`. 모든 엔드포인트는 현재 사용자(`CurrentUser`)로 스코프하며, 변경 요청은 "변경 요청 가드"를 먼저 통과해야 한다. 구현: `apps/api/src/sessions/*`, 저장소 `packages/db/src/repositories/sessions.ts` ([ADR-031](DECISIONS.md), [ADR-032](DECISIONS.md), [ADR-033](DECISIONS.md)). 마이그레이션은 없다.
+
+**스키마 규칙**
+
+- 요청 본문과 쿼리는 strict: 알 수 없는 키는 400 `VALIDATION_FAILED` (`details` path `''`). 형식이 잘못된 `:id`는 400 (path `''`).
+- `title`: 앞뒤 공백 제거 후 0~80자, 빈 문자열 허용(기본 제목을 뜻함). 80자 초과는 "제목은 80자 이하로 입력하세요.", NUL 또는 단독 서러게이트는 "사용할 수 없는 문자가 포함되어 있습니다.". 기본 제목("<캐릭터 이름> · <생성 시각>")은 서버가 저장하지 않고 클라이언트가 만든다.
+- `greetingIndex`: 정수 0~20 (기본 0). 0 = 첫 인사, i ≥ 1 = `alternateGreetings[i - 1]`. 스키마 범위는 20까지이지만 고정되는 버전에 그 번호의 인사가 없으면 별도로 400이다 (아래 오류 우선순위).
+- `characterVersionNo`: 양의 정수, 필수 ("캐릭터 버전 번호가 필요합니다."). 클라이언트가 본 현재 버전 번호이며 다르면 409.
+- `personaId`: UUID 또는 `null` (생략 = `null` = 페르소나 없음). **서버는 기본 페르소나를 대신 고르지 않는다** (UI가 기본 페르소나를 명시적으로 보낸다).
+- `modelProfileId`: 생략하면 `config/models.yaml`의 `defaults.chat`. 레지스트리에 있는 **chat 프로필이고 `chat` 용도**여야 한다. **설치 여부는 보지 않으며 Ollama에 요청하지 않는다** ([ADR-033](DECISIONS.md)).
+- 제목·메시지 내용·미리보기는 모두 **원문**이다. `{{char}}`/`{{user}}`는 클라이언트가 표시 시점에 `@lcc/shared`의 `substituteMacros`로 치환한다 ([ADR-032](DECISIONS.md)).
+- 응답 `Session`(생성·조회·수정): `id`, `title`(원문, `''`이면 기본 제목), `character`{`id`, `name`}, `characterVersion`{`id`, `versionNo`, `lang`}, `persona`{`id`, `name`} 또는 `null` (페르소나 없음/삭제됨), `modelProfileId`, `greetingIndex`, `lastActiveAt`, `createdAt`.
+- 응답 `SessionSummary`(목록 항목): `Session`의 `greetingIndex`를 뺀 필드 + `lastMessagePreview`(활성 경로 마지막 메시지 원문의 앞 **200자**(코드 포인트), 메시지가 없으면 `null`). 웹은 치환 후 120자로 다시 줄여 보여 준다.
+- 보이는 대화 = `chat_sessions.deleted_at IS NULL` **그리고** 캐릭터가 삭제되지 않음. 이 조건은 목록·조회·메시지·수정·삭제의 모든 경로에 적용되어, 삭제된 캐릭터의 대화는 404(목록에서는 제외)이다 ([ADR-028](DECISIONS.md)).
+- `rerank_mode`는 **M6 전까지 계약에 없다**: 응답에 없고 `PATCH`에 보내면 알 수 없는 키로 400이다. 페르소나도 생성 후 바꿀 수 없다 (`PATCH`에 `personaId`를 보내면 400).
+
+### GET /api/sessions
+
+- 인증: 없음 (local 사용자)
+- 요청: 쿼리 `?characterId=<uuid>`(선택), `?limit=<1~200>`(선택, 기본 200). `limit`은 `^[0-9]{1,4}$` 숫자 문자열만 받는다 (`1e1`, 공백, 반복 키로 생긴 배열, 0, 201 이상은 400 "limit은 1~200 사이의 정수여야 합니다."). 알 수 없는 쿼리 키는 400
+- 응답: **200** `{ "items": SessionSummary[] }` (`SessionListResponseSchema`). `last_active_at` 내림차순, 같으면 `id` 오름차순. 정렬은 인덱스 `chat_sessions_owner_last_active_idx`의 순서(`DESC NULLS LAST`)와 일치한다 ([데이터 모델](DATA_MODEL.md#세션-생성조회-m1-i4)). 없거나 삭제된 `characterId`로 걸러도 404가 아니라 **빈 목록**이다. 웹: 홈은 `?limit=20`, 캐릭터 상세는 `?characterId=`(limit 없음)
+- 에러: 400 `VALIDATION_FAILED`, 421, 500
+- 예시: `GET /api/sessions?characterId=00000000-0000-4000-8000-0000000000c1&limit=20` → `{ "items": [ { "id": "00000000-0000-4000-8000-0000000000a1", "title": "", "character": { "id": "00000000-0000-4000-8000-0000000000c1", "name": "예시 캐릭터" }, "characterVersion": { "id": "00000000-0000-4000-8000-0000000000b1", "versionNo": 1, "lang": "ko" }, "persona": null, "modelProfileId": "qwen3-8b", "lastMessagePreview": "{{char}}: 안녕하세요, {{user}}님.", "lastActiveAt": "2026-11-29T00:00:00.000Z", "createdAt": "2026-11-29T00:00:00.000Z" } ] }` (값은 예시, 미리보기는 치환 전 원문)
+
+### POST /api/sessions
+
+- 인증: 없음. 변경 요청 가드 적용
+- 요청: `{ characterId, characterVersionNo, personaId?, modelProfileId?, greetingIndex? }` (`CreateSessionRequestSchema`, strict)
+- 응답: **201** `Session`. 한 트랜잭션에서 (1) 캐릭터 `FOR SHARE` 잠금 → 현재 버전 확인 → (2) 페르소나 `FOR SHARE` 잠금(있을 때) → (3) 세션 INSERT(현재 버전에 고정, 제목 `''`) → (4) 선택한 첫 인사를 **원문 그대로 첫 메시지**(`role` assistant, `status` complete, `parent_id` NULL, `model_profile_id` NULL, UUIDv7)로 저장하고 `active_leaf_id`를 그 메시지로 설정한다. 첫 인사 텍스트가 비었거나 공백뿐이면 메시지를 만들지 않고 `active_leaf_id`는 `NULL`이다 (빈 말풍선 방지). Ollama를 호출하지 않는다
+- 에러 (오류 우선순위, 앞에서 걸리면 그 응답):
+  1. 400 `VALIDATION_FAILED` 본문·타입 위반 (스키마, `details`의 path는 필드명)
+  2. 400 `modelProfileId`: `{ "path": "modelProfileId", "message": "대화에 사용할 수 없는 모델입니다." }` (레지스트리 검증은 DB 접근 전에 한다)
+  3. **404** `Character not found` (없음, 다른 사용자, 삭제됨)
+  4. **409** `CONFLICT` `Character version is out of date` (`characterVersionNo`가 잠금 아래에서 읽은 현재 버전과 다름, `details` 없음, 아무것도 쓰지 않음)
+  5. 400 `greetingIndex`: `{ "path": "greetingIndex", "message": "선택한 첫 인사가 이 캐릭터 버전에 없습니다." }` (고정할 버전의 인사 수를 넘음)
+  6. **404** `Persona not found` (없음, 삭제됨)
+  7. 403/415/413/421 (가드·본문 한도, 위의 모든 것보다 앞서 판정)
+- 동시성: 발행·캐릭터 삭제·페르소나 삭제와 경쟁해도 500이 나지 않고 데드락(40P01)이 없다. 삭제된 페르소나·캐릭터에 연결된 세션은 만들어지지 않는다. 진행 중인 발행이 있으면 그 커밋까지 기다린 뒤 새 버전 기준으로 판정한다 (따라서 옛 버전 번호는 409)
+- 예시: 요청 `{ "characterId": "00000000-0000-4000-8000-0000000000c1", "characterVersionNo": 1, "personaId": null, "greetingIndex": 0 }` → 201 (`modelProfileId`는 `defaults.chat`, `title` `""`)
+
+### GET /api/sessions/:id
+
+- 인증: 없음
+- 요청: `:id` UUID
+- 응답: **200** `Session`
+- 에러: 400 (형식이 잘못된 id), **404** `Session not found` (없음, 다른 사용자, 삭제됨, 캐릭터가 삭제됨)
+- 예시: `GET /api/sessions/<id>` → 200
+
+### PATCH /api/sessions/:id
+
+- 인증: 없음. 변경 요청 가드 적용
+- 요청: `{ title?, modelProfileId? }` (`UpdateSessionRequestSchema`, strict, 최소 1개: 없으면 400 "변경할 항목이 없습니다.", path `''`). `personaId`, `rerankMode` 등 다른 키는 400. `title: ''`은 기본 제목으로 되돌린다. **`last_active_at`을 바꾸지 않는다**. 모델 변경은 다음 응답부터 적용된다 (D10)
+- 응답: **200** `Session` (갱신된 값)
+- 에러: 400 `VALIDATION_FAILED`(스키마) → 400 `modelProfileId`("대화에 사용할 수 없는 모델입니다.") → **404** `Session not found` 순. 갱신 문장과 재조회 사이에 캐릭터 soft delete가 커밋되어 대화가 더 이상 보이지 않으면 500이 아니라 404이다
+- 예시: 요청 `{ "title": "예시 제목" }` → 200
+
+### DELETE /api/sessions/:id
+
+- 인증: 없음. 변경 요청 가드 적용
+- 요청: `:id` UUID, 본문 없음 (`Content-Type`을 보내지 않는다)
+- 응답: **204**. soft delete (`deleted_at = now()`). 메시지 행은 그대로 둔다. 복원 기능은 없다 (물리 삭제는 M7 Purger)
+- 에러: 400, 403, **404** `Session not found` (이미 삭제됨 포함, 두 번째 삭제는 404)
+- 예시: `DELETE /api/sessions/<id>` → 204
+
+### GET /api/sessions/:id/messages
+
+- 인증: 없음
+- 요청: `:id` UUID. 쿼리 없음. **`?before=`와 `?limit=`은 I6의 페이지네이션용으로 예약되어 지금은 어떤 쿼리 키든 400 `VALIDATION_FAILED`**이다 (빈 strict 스키마)
+- 응답: **200** `{ "items": SessionMessage[] }`. `active_leaf_id`에서 `parent_id`를 따라 루트까지 올라간 **활성 경로**를 루트부터 시간 순으로 돌려준다 (재귀 CTE, 단계마다 같은 세션인지 확인, 손상된 순환은 `CYCLE` 절로 끊음). 리프가 없으면 `[]`. I4에서는 많아야 첫 인사 1개다. 항목: `id`, `parentId`, `role`, `content`(원문), `status`, `modelProfileId`(`null`), `createdAt`, `editedAt`. **I6의 페이지네이션 전까지 상한이 없다** (경로 전체를 반환)
+- 에러: 400 (형식이 잘못된 id 또는 쿼리), **404** `Session not found`
+- 예시: `{ "items": [ { "id": "00000000-0000-7000-8000-0000000000d1", "parentId": null, "role": "assistant", "content": "{{char}}: 안녕하세요, {{user}}님.", "status": "complete", "modelProfileId": null, "createdAt": "2026-11-29T00:00:00.000Z", "editedAt": null } ] }`
+
+### GET /api/models
+
+- 인증: 없음
+- 요청: 파라미터·본문 없음
+- 응답: **200** `ModelListResponse` (`packages/shared/src/models.ts`): `ollama`{`status`: `up` | `down`}, `defaultChatProfileId`(새 대화의 기본 모델이며 UI의 "(기본)" 표시는 이 값을 쓴다), `items[]`{`profileId`, `model`, `kind`(`chat`|`embed`), `purposes`(chat 프로필의 용도, embed는 `[]`), `installed`(`boolean` 또는 `null`), `isDefault`(`defaults.chat`/`summarize`/`embed` 중 하나가 이 프로필을 가리킴, `/api/health`와 같은 뜻)}. 레지스트리의 Ollama 프로필(chat, embed)만 담는다
+- Ollama 호출은 `/api/tags` **하나**이며 `HEALTH_TIMEOUT_MS`(기본 2000ms)로 제한한다 (`AbortSignal` + 클라이언트가 신호를 지키지 못할 때를 위한 250ms 여유의 바깥 시간 제한). **Ollama 장애·시간 초과여도 200**이며 이때 `ollama.status`는 `down`이고 모든 `installed`는 `null`(알 수 없음)이다. 로그에는 오류 종류만 남긴다 (URL·응답 본문 없음). `/api/generate`·`/api/chat` 등 생성 엔드포인트는 호출하지 않는다
+- 요청 합치기·속도 제한은 없다 (`/api/health`와 같은 노출 수준, [프로젝트 현황](PROJECT_STATUS.md))
+- 에러: 421, 500 `RESPONSE_VALIDATION_FAILED`/`INTERNAL`
+- 예시: `{ "ollama": { "status": "down" }, "defaultChatProfileId": "qwen3-8b", "items": [ { "profileId": "qwen3-8b", "model": "qwen3:8b", "kind": "chat", "purposes": ["chat", "summarize"], "installed": null, "isDefault": true } ] }` (값은 예시)
+
 ### POST /api/sessions/:id/messages
 
 - 인증: 없음 (local 사용자)
@@ -325,3 +409,4 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 | 2026-11-29 | M0 보강: Host 허용 목록 도입, 에러 코드 `MISDIRECTED_REQUEST`(421) 추가, `WEB_DEV_PORT` 환경 변수 (이후 vite도 같은 변수를 읽음, [ADR-020](DECISIONS.md)) |
 | 2026-11-29 | M1 I2: 변경 요청 가드(CSRF, 403 `FORBIDDEN`/415 `UNSUPPORTED_MEDIA_TYPE`) 도입, 에러 코드 `FORBIDDEN`/`UNSUPPORTED_MEDIA_TYPE`/`NOT_FOUND`/`CONFLICT`를 공유 상수로 정의, `GET/POST /api/personas`, `PATCH/DELETE /api/personas/:id` 구현 (삭제는 soft delete). `Idempotency-Key` 저장 테이블은 I6로 이동 |
 | 2026-11-29 | M1 I3: `/api/characters` CRUD(`GET`/`POST`, `GET`/`PATCH`/`DELETE :id`), `POST /api/characters/:id/versions`, `POST /api/characters/token-estimate` 구현. `PATCH`는 이름만 수정하며 "초안 수정" 서술을 삭제(초안 스키마 없음, D7). 전역 본문 한도 4 MiB와 413 `PAYLOAD_TOO_LARGE`, 5xx 로그에서 메시지·`cause` 제외 |
+| 2026-11-29 | M1 I4: `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, `GET /api/sessions/:id/messages`, `GET /api/models` 구현. 생성은 캐릭터→페르소나 `FOR SHARE` 잠금과 오류 우선순위(400 모델 → 404 캐릭터 → 409 → 400 첫 인사 → 404 페르소나), 첫 인사는 원문 그대로 첫 메시지로 저장. `PATCH`는 제목·모델만(`rerankMode`는 M6까지 400). 메시지 `?before=`/`?limit=`은 I6까지 400. 목록은 `last_active_at DESC NULLS LAST, id ASC`, 미리보기 원문 200자. `/api/models`는 `HEALTH_TIMEOUT_MS`로 제한되고 Ollama 장애 시 `installed: null`. 에러 메시지 `Session not found` 추가, 마이그레이션 없음 |

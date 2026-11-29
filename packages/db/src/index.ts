@@ -29,6 +29,21 @@ export type {
   PersonaRepositoryError,
   UpdatePersonaData,
 } from './repositories/personas.js';
+export { createSessionRepository } from './repositories/sessions.js';
+export type {
+  CreateSessionData,
+  SessionCharacterRefRecord,
+  SessionCharacterVersionRefRecord,
+  SessionCreateError,
+  SessionListOptions,
+  SessionMessageRecord,
+  SessionNotFound,
+  SessionPersonaRefRecord,
+  SessionRecord,
+  SessionRepository,
+  SessionSummaryRecord,
+  UpdateSessionData,
+} from './repositories/sessions.js';
 export {
   PG_CHECK_VIOLATION,
   PG_FOREIGN_KEY_VIOLATION,

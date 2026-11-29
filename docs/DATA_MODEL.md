@@ -153,7 +153,7 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - **기본 유일성과 잠금**: 기본 페르소나를 켜는 쓰기(`create`/`update`의 `isDefault: true`)는 트랜잭션 시작 시 `SELECT id FROM users WHERE id = $owner FOR NO KEY UPDATE`로 owner 행을 잠근 뒤 기존 기본을 해제하고 쓴다. 동시에 여러 요청이 기본을 켜도 직렬화되어 `personas_owner_default_uq` 위반(23505)이 나지 않는다 (위반 시 방어적으로 409). `update`는 대상 행을 `FOR UPDATE`로 잠가 없거나 삭제된 경우 쓰기 전에 `not_found`를 돌려준다.
 - **격리 수준 가정**: 저장소는 PostgreSQL 기본 `READ COMMITTED`를 전제로 한다 (명령마다 새 스냅샷을 보므로, owner 행 잠금을 얻은 뒤의 `UPDATE`가 직전 커밋 결과를 본다). 격리 수준을 올리면 이 가정을 다시 검토해야 한다.
 - `sessionCount`: `chat_sessions.deleted_at IS NULL`이고 `characters.deleted_at IS NULL`인 캐릭터에 속한 대화만 센다.
-- **I4 요구사항**: 세션 생성 트랜잭션에서 `persona_id`를 연결할 때 해당 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL` 조건)로 잠가야 한다. `FOR KEY SHARE`로는 soft delete의 `UPDATE`와 충돌하지 않아 삭제된 페르소나에 세션이 연결될 수 있다 ([ADR-026](DECISIONS.md)).
+- **I4 요구사항 (I4에서 구현됨, 2026-11-29)**: 세션 생성 트랜잭션에서 `persona_id`를 연결할 때 해당 페르소나를 `SELECT ... FOR SHARE`(`deleted_at IS NULL` 조건)로 잠근다. `FOR KEY SHARE`로는 soft delete의 `UPDATE`와 충돌하지 않아 삭제된 페르소나에 세션이 연결될 수 있다 ([ADR-026](DECISIONS.md), [ADR-031](DECISIONS.md)). 생성 대 페르소나 삭제 경쟁 테스트(결정적 잠금 순서 + 20쌍 동시 실행)가 있다 ([세션 생성·조회 (M1 I4)](#세션-생성조회-m1-i4)).
 - **Purger (M7)**: soft delete된 페르소나의 물리 삭제는 M7 Purger가 담당한다 (삭제 전파 검증과 함께). 그전까지 `deleted_at`이 있는 행은 남는다.
 
 ### 캐릭터 버전 발행 (M1 I3)
@@ -164,12 +164,44 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - **발행**: `READ COMMITTED`. (1) `characters` 행을 단일 테이블 `SELECT ... WHERE id, owner_id, deleted_at IS NULL FOR NO KEY UPDATE`로 잠근다 (조인 없음). (2) 별도 문장으로 `current_version_id`의 `version_no`를 읽어 `baseVersionNo`와 비교한다. 같으면 `baseVersionNo + 1` 버전을 INSERT하고 `current_version_id`와 `updated_at`을 갱신한다. 이전 버전 행은 변하지 않는다 (0002 트리거가 UPDATE/DELETE를 거부). `NO KEY UPDATE`는 발행끼리는 직렬화하고 자식 행 INSERT의 FK 검사(`FOR KEY SHARE`)와는 충돌하지 않는다. 조인한 `FOR UPDATE`는 재평가(EvalPlanQual) 때문에 409가 404로 바뀌므로 쓰지 않는다. `character_versions_character_version_no_uq` 위반(23505)은 방어적으로 409.
 - **이름 변경**: `UPDATE characters SET name, updated_at ... WHERE deleted_at IS NULL` (버전 불변).
 - **삭제**: `UPDATE characters SET deleted_at = now(), updated_at = now() WHERE deleted_at IS NULL`. `character_versions`와 `chat_sessions`는 건드리지 않는다.
-- **삭제된 캐릭터의 대화 숨김은 조인 방식**: `chat_sessions.deleted_at`을 쓰지 않고 읽을 때 `characters.deleted_at IS NULL`을 조인한다 (페르소나 `sessionCount`가 이미 이 방식). **I4 요구사항**: 모든 세션 목록·개수 쿼리가 이 조인을 포함하고, 세션 생성 트랜잭션에서 캐릭터를 `SELECT ... FROM characters WHERE id, owner_id, deleted_at IS NULL FOR SHARE`(조인 없음)로 잠근 뒤 잠금 아래에서 `current_version_id`를 읽어 `chat_sessions.character_version_id`로 고정한다.
+- **삭제된 캐릭터의 대화 숨김은 조인 방식**: `chat_sessions.deleted_at`을 쓰지 않고 읽을 때 `characters.deleted_at IS NULL`을 조인한다 (페르소나 `sessionCount`가 이미 이 방식). **I4 요구사항 (I4에서 구현됨)**: 모든 세션 목록·개수 쿼리가 이 조인을 포함하고, 세션 생성 트랜잭션에서 캐릭터를 `SELECT ... FROM characters WHERE id, owner_id, deleted_at IS NULL FOR SHARE`(조인 없음)로 잠근 뒤 잠금 아래에서 `current_version_id`를 읽어 `chat_sessions.character_version_id`로 고정한다. **이제 저장소로 만든 세션은 진행 중인 발행(`FOR NO KEY UPDATE`)이 커밋될 때까지 기다린다** (`FOR SHARE`와 `FOR NO KEY UPDATE`는 충돌한다). 위 발행 절의 ‘자식 행 INSERT의 FK 검사(`FOR KEY SHARE`)를 막지 않는다’는 FK만으로 자식 행을 넣는 경로를 말하며, 세션 생성 저장소는 의도적으로 더 강한 `FOR SHARE`를 쓴다 ([세션 생성·조회 (M1 I4)](#세션-생성조회-m1-i4)).
 - **`sessionCount`** (캐릭터): `chat_sessions`에서 같은 `character_id`·`owner_id`이고 `deleted_at IS NULL`인 행 수 (상관 서브쿼리).
 - **목록**: 활성 캐릭터를 `updated_at DESC, id ASC`, `descriptionPreview = left(description, 200)` (문자 단위).
 - **`lang`**: `ko`/`en`/`ja`는 zod에서만 검증하고 DB CHECK는 없다 (소유자 승인, 컬럼은 text).
 - **`prompt_hash` v1**: 소문자 16진 sha256, `JSON.stringify(["lcc.character-prompt.v1", lang, description, personality, scenario, greeting, alternateGreetings, exampleDialogs, systemPrompt, postHistoryInstructions])`의 UTF-8. 이름·`creator_notes`·`source_card`는 제외. (`packages/db/src/repositories/prompt-hash.ts`)
 - **알려진 한계(후속)**: 버전은 상한 없이 누적된다. `current_version_id`와 `chat_sessions.character_version_id`가 같은 캐릭터의 버전이라는 것은 DB가 보장하지 않는다 (복합 FK는 이후 expand 마이그레이션으로 검토, [프로젝트 현황](PROJECT_STATUS.md#i3-후속-작업-i3-리뷰qa에서-도출)).
+
+### 세션 생성·조회 (M1 I4)
+
+기존 테이블(`chat_sessions`, `messages`, `characters`, `character_versions`, `personas`)과 제약만 사용하며 **마이그레이션은 없다** (롤백은 PR 되돌리기, `make db-drift` 변화 없음). 저장소: `packages/db/src/repositories/sessions.ts` ([ADR-031](DECISIONS.md), [ADR-032](DECISIONS.md), 위치·패턴은 [ADR-025](DECISIONS.md)). `READ COMMITTED`를 전제로 한다.
+
+**생성 트랜잭션 (문장 순서가 계약이다)**
+
+1. 캐릭터 잠금: `SELECT id, current_version_id FROM characters WHERE id AND owner_id AND deleted_at IS NULL FOR SHARE` (**단일 테이블, 조인 없음**). 0행이면 `character_not_found`. 발행(`FOR NO KEY UPDATE`)·soft delete `UPDATE`와 충돌하므로 이들과 직렬화되고, 다른 생성의 `FOR SHARE`나 자식 INSERT의 FK 검사(`FOR KEY SHARE`)와는 충돌하지 않는다. 기다린 뒤에는 커밋된 최신 행으로 다시 평가되어 삭제됐으면 0행(404)이다.
+2. 버전 읽기: **별도 문장**으로 `character_versions`에서 `version_no`, `greeting`, `alternate_greetings`를 `current_version_id`로 읽는다 (새 문장 = 새 스냅샷이라 잠금을 기다리는 동안 커밋된 새 버전이 보인다). 버전을 1번 문장에 조인하면 발행을 기다린 뒤 재평가(EvalPlanQual)에서 행이 사라져 409가 404로 바뀐다 ([ADR-027](DECISIONS.md)과 같은 이유). `alternate_greetings`(jsonb)는 읽을 때 zod로 검증한다.
+3. 버전 확인: `version_no`가 요청의 `characterVersionNo`와 다르면 `version_conflict`(409), 아무것도 쓰지 않는다.
+4. 첫 인사 선택: `greetingIndex` 0 = `greeting`, i ≥ 1 = `alternate_greetings[i-1]`. 고정할 버전에 없으면 `greeting_out_of_range`(400).
+5. 페르소나 잠금(`personaId`가 있을 때만): `SELECT id FROM personas WHERE id AND owner_id AND deleted_at IS NULL FOR SHARE` (단일 테이블). 0행이면 `persona_not_found`. `FOR KEY SHARE`는 soft delete `UPDATE`와 충돌하지 않으므로 쓰지 않는다 ([ADR-026](DECISIONS.md)). **잠금 순서는 항상 캐릭터 → 페르소나**이고 반대 순서로 잠그는 경로가 없어 데드락(40P01)이 없다.
+6. `INSERT INTO chat_sessions`: `character_version_id` = 잠금 아래에서 읽은 `current_version_id`, `title` `''`, `last_active_at`/`created_at`은 기본값.
+7. 첫 인사 메시지: 텍스트가 `trim()` 후 비어 있지 않으면 `messages`에 **원문 그대로** INSERT (`id` = `newMessageId()` UUIDv7, `parent_id` NULL, `role` assistant, `status` complete, `model_profile_id` NULL)한 뒤 `chat_sessions.active_leaf_id`를 그 메시지로 UPDATE한다 (`chat_sessions`↔`messages` 순환 FK가 모두 즉시 검사라 메시지가 먼저다). 비었으면 메시지도 없고 `active_leaf_id`는 `NULL`이다. `{{char}}`/`{{user}}`는 저장하지 않고 표시 시점에 치환한다 ([ADR-032](DECISIONS.md)).
+8. 같은 트랜잭션에서 보이는 세션 레코드를 다시 읽어 반환한다 (`FOR SHARE` 덕분에 캐릭터는 아직 삭제되지 않았음이 보장된다).
+
+오류 우선순위: `character_not_found` → `version_conflict` → `greeting_out_of_range` → `persona_not_found`. (모델 레지스트리 검증은 서비스에서 DB 접근 전에 먼저 한다, [API 명세](API.md#post-apisessions).)
+
+**가시성 규칙 (모든 경로)**: 보이는 대화 = `chat_sessions.deleted_at IS NULL` + `owner_id` 일치 + 캐릭터가 삭제되지 않음. 목록·조회·메시지는 `characters`를 `deleted_at IS NULL` 조건으로 INNER JOIN하고, 수정·삭제 UPDATE는 `EXISTS(활성 캐릭터)`를 쓴다 (UPDATE에는 조인이 없고 EXISTS는 캐릭터 행을 잠그지 않는다). 페르소나는 LEFT JOIN에 `personas.deleted_at IS NULL`을 걸어 삭제된 페르소나는 `null`로 보인다 (방어적: 삭제 시 `persona_id`도 비워진다). 페르소나·캐릭터의 `sessionCount`도 같은 조건을 쓴다. 통합 테스트가 모든 경로를 검사한다.
+
+- **수정 후 재조회**: `UPDATE ... RETURNING` 다음 문장은 새 스냅샷이므로 두 문장 사이에 캐릭터 soft delete가 커밋되면 대화가 보이지 않는다. 이때는 500이 아니라 `not_found`(404)로 돌려준다 (리뷰 후 수정).
+- `PATCH`는 `title`/`model_profile_id`만 바꾸며 `last_active_at`을 건드리지 않는다.
+
+**목록**
+
+- 정렬: `ORDER BY last_active_at DESC NULLS LAST, id ASC`. 인덱스 `chat_sessions_owner_last_active_idx (owner_id, last_active_at DESC NULLS LAST) WHERE deleted_at IS NULL`의 순서와 맞춘 것이다 (drizzle `desc()`만 쓰면 `DESC`(= `NULLS FIRST`)가 되어 인덱스 순서를 쓰지 못한다. 열이 `NOT NULL`이라 결과는 같다). DB 리뷰 MEDIUM을 수정했고, SQL 텍스트와 EXPLAIN 계획(정렬을 끈 상태에서 Sort 노드 없음, 대조군은 Sort 남음)으로 검증한다 ([테스트 전략](TESTING.md)).
+- `limit` 1~200 (기본 200). `characterId` 필터는 선택이며 캐릭터별 부분 인덱스는 없다 (목록이 커지면 후속 검토).
+- 미리보기: 상관 서브쿼리 `(select left(content, 200) from messages where id = chat_sessions.active_leaf_id and session_id = chat_sessions.id)`. 리프가 다른 세션의 메시지면 무시한다. 원문이며 치환하지 않는다.
+
+**활성 경로 (`listActivePath`)**: (a) 보이는 대화의 `active_leaf_id`를 읽는다 (없으면 `[]`). (b) `WITH RECURSIVE path AS (리프에서 parent_id를 따라 올라감, 단계마다 session_id 일치) CYCLE id SET is_cycle USING visited`로 루트까지 올라가 `depth DESC`(루트부터)로 반환한다. 손상된 순환은 `CYCLE`로 끊고 `NOT is_cycle`만 남긴다. 원시 SQL(`db.execute`) 결과는 timestamptz가 문자열일 수 있어 행을 zod로 검증하며 변환한다.
+
+**알려진 한계·선택적 제약 (후속, [프로젝트 현황](PROJECT_STATUS.md#i4-후속-작업-i4-리뷰qa에서-도출))**: `greeting_index >= 0` CHECK 없음(API에서만 0~20 검증), `chat_sessions.active_leaf_id`가 같은 세션의 메시지인지 DB가 보장하지 않음(복합 FK `(id, active_leaf_id)` → `messages(session_id, id)` 검토), 캐릭터별 목록용 부분 인덱스 없음. 메시지 경로는 I6 페이지네이션 전까지 상한이 없다.
 
 ### 로컬 DB 리셋 (M0 보강 이후 1회 필요)
 
@@ -197,4 +229,4 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 | 2026-11-29 | `packages/db/migrations/0002_character_versions_guard.sql` | 커스텀: `character_versions` BEFORE UPDATE OR DELETE 가드 트리거(`public.character_versions_guard()`). UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부, 캐릭터 삭제 cascade는 허용 | 가능 (`DROP TRIGGER`/`DROP FUNCTION`을 전방 마이그레이션으로 실행. Drizzle down은 없음) |
 | 2026-11-29 | `packages/db/migrations/0003_personas_soft_delete.sql` | `personas.deleted_at` 컬럼, 부분 인덱스 `personas_owner_created_idx (owner_id, created_at, id) WHERE deleted_at IS NULL`, CHECK `personas_deleted_not_default_check`. `personas_owner_default_uq`는 유지. drizzle-kit 생성 (직접 수정 없음) | 부분 가능 (수동 롤백 가능하나 soft delete된 페르소나가 비기본으로 되살아남. Drizzle down은 없음, 위 롤백 메모 참고) |
 
-M1 I3(캐릭터 CRUD)는 마이그레이션을 추가하지 않았다 (위 `### 캐릭터 버전 발행 (M1 I3)`).
+M1 I3(캐릭터 CRUD)와 M1 I4(세션·모델)는 마이그레이션을 추가하지 않았다 (위 `### 캐릭터 버전 발행 (M1 I3)`, `### 세션 생성·조회 (M1 I4)`).

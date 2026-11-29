@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1은 I1(웹 UI 기반)·I2(변경 요청 가드 + 페르소나)가 병합되었고 I3(캐릭터 CRUD)는 검증 완료·PR 게시 대기다. 채팅, 기억, 이벤트 소비 등 나머지는 아직 설계 단계다.
+> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1은 I1(웹 UI 기반)·I2(변경 요청 가드 + 페르소나)·I3(캐릭터 CRUD)가 병합되었고 I4(세션·모델 선택)는 검증 완료·PR 게시 대기다. 채팅, 기억, 이벤트 소비 등 나머지는 아직 설계 단계다.
 
 ## 새 세션 시작 가이드
 
@@ -25,7 +25,8 @@
    - [요구사항](REQUIREMENTS.md)
 
 활성 기능 기록:
-- [M1 캐릭터 CRUD + 버전 발행 + 편집기](features/2026-11-29-m1-character-crud.md) (I3, 검증 완료·PR 게시 대기)
+- [M1 세션·모델 선택](features/2026-11-29-m1-sessions-models.md) (I4, 검증 완료·PR 게시 대기)
+- [M1 캐릭터 CRUD + 버전 발행 + 편집기](features/2026-11-29-m1-character-crud.md) (I3, 병합됨)
 - [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md) (I2, 병합됨), [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md) (I1, 병합됨)
 - [M0 기반](features/2026-11-29-m0-foundation.md) (완료)
 - [M0 보강](features/2026-11-29-m0-hardening.md) (완료)
@@ -137,12 +138,12 @@ local-character-chat/
 
 | 위치 (패키지) | 역할 |
 |---|---|
-| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, `/api/personas`(I2), `/api/characters`(I3, `src/characters`, `src/tokenizer`), 4 MiB 본문 한도(`createApiFastifyAdapter`), 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
+| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, `/api/personas`(I2), `/api/characters`(I3, `src/characters`, `src/tokenizer`), `/api/sessions`(I4, `src/sessions`), `/api/models`(I4, `src/models`), 공유 `OllamaModule`(`src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`, health와 models가 같은 인스턴스 사용), 4 MiB 본문 한도(`createApiFastifyAdapter`), 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
 | `apps/worker` (`@lcc/worker`) | NestJS standalone context. 부팅 연결 점검, 하트비트, 시그널 종료. CLI: `create-topics`, `image-test`. consumer/OutboxRelay는 M3 |
-| `apps/web` (`@lcc/web`) | React + Vite. `src/app`(앱 셸), `src/routes`(코드 기반 라우트 트리, `id-params.ts`의 UUID 검증 파라미터), `src/router.ts`(`createAppRouter`), `src/components/ui`(shadcn 방식 `button`, `card`)와 `src/components`(`EmptyState`, `PlaceholderPage`), `src/lib`(`cn`), `src/features`(`home`(캐릭터 그리드), `characters`(편집기·상세·삭제, M1 I3), `sessions`, `settings`(페르소나), `not-found`, `status`), 테마(`src/theme`), API 클라이언트(`src/api`), 스타일(`src/styles.css`: Tailwind 토큰) |
-| `packages/shared` (`@lcc/shared`) | 순수 zod: 브랜드 ID, enum 배열, `Result`, 이벤트 envelope, health/ApiError DTO, 설정, models/topics yaml 스키마 |
+| `apps/web` (`@lcc/web`) | React + Vite. `src/app`(앱 셸), `src/routes`(코드 기반 라우트 트리, `id-params.ts`의 UUID 검증 파라미터), `src/router.ts`(`createAppRouter`), `src/components/ui`(shadcn 방식 `button`, `card`, 네이티브 `<select>` 래퍼 `select`)와 `src/components`(`EmptyState`, `ConfirmDialog` 등. `PlaceholderPage`는 I4에서 삭제됨), `src/lib`(`cn`), `src/features`(`home`(캐릭터 그리드), `characters`(편집기·상세·삭제, M1 I3), `sessions`(새 대화 대화상자 `NewSessionDialog`, 목록 `SessionList`, 대화 화면 `SessionPage`, M1 I4), `settings`(페르소나), `not-found`, `status`), 테마(`src/theme`), API 클라이언트(`src/api`), 스타일(`src/styles.css`: Tailwind 토큰) |
+| `packages/shared` (`@lcc/shared`) | 순수 zod: 브랜드 ID, enum 배열, `Result`, 이벤트 envelope, health/ApiError DTO, 설정, models/topics yaml 스키마, 캐릭터·세션(`sessions.ts`)·`/api/models`(`models.ts`) 계약, 매크로 치환 `substituteMacros`/`macroUserName`(`macros.ts`, 웹과 이후 I5가 공유) |
 | `packages/core` (`@lcc/core`) | 포트(인터페이스) 18개. 구현 없음. `@lcc/shared`만 의존 |
-| `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI, 저장소(`src/repositories`: 페르소나, 캐릭터, `prompt-hash`) |
+| `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI, 저장소(`src/repositories`: 페르소나, 캐릭터, 세션(`sessions.ts`, M1 I4), `prompt-hash`) |
 | `packages/adapters` (`@lcc/adapters`) | env 스키마·`.env` 로더·YAML 로더, Ollama HTTP 클라이언트, Kafka 팩토리·`ensureTopics`, root logger, `withTimeout`, **토크나이저**(`src/tokenizer/*`: 매니페스트, HF 토큰 카운터, 휴리스틱, 추정기, 다운로더)와 CLI `src/cli/fetch-tokenizers.ts` (M1 I3) |
 | `packages/testing` (`@lcc/testing`) | `FakeLlmProvider`, `OllamaStub`, 컨테이너 헬퍼(`containers.ts`), 프로세스 헬퍼 |
 | `config/` | `models.yaml`(모델 레지스트리), `topics.yaml`(7개 토픽 정의, 확장 시 28개) |
@@ -189,7 +190,7 @@ local-character-chat/
 | `RERANKER` | 리랭커 provider `noop`/`onnx`/`http` (기본 `noop`. M0에서는 상태 표시만) |
 | `BLOB_ROOT` | blob·임시 파일 루트 (기본 `./data`, 워크스페이스 루트 기준) |
 | `MODELS_CONFIG_PATH` / `TOPICS_CONFIG_PATH` | `config/models.yaml` / `config/topics.yaml` 경로 (워크스페이스 루트 기준) |
-| `HEALTH_TIMEOUT_MS` | health 프로브별 타임아웃 ms (100~10000, 기본 2000) |
+| `HEALTH_TIMEOUT_MS` | health 프로브별 타임아웃 ms (100~10000, 기본 2000). `GET /api/models`의 Ollama 설치 여부 조회(`/api/tags`)도 같은 값으로 제한한다 ([ADR-033](DECISIONS.md)) |
 | `PROMPT` | `make image-test` 전용. 환경 변수로만 전달 (비어 있지 않음, 2000자 이하, NUL 불가) |
 | `SKIP_IMAGE_GEN` | `make setup`에서 `1`이면 image-gen venv 생략 |
 | `TOKENIZER_CACHE_DIR` | 토크나이저 파일 디렉터리 (기본 `./.cache/tokenizers`, 워크스페이스 루트 기준, gitignore). `make tokenizers`가 채우고 api가 부팅 시 읽는다. 없으면 휴리스틱 추정 |

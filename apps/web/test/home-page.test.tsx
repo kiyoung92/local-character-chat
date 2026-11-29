@@ -9,14 +9,12 @@ import {
   makeCharacter,
   makeCharacterSummary,
   renderAppAt,
-  respondWith,
-  stubCharacterApi,
-  stubFetch,
+  stubAppApi,
 } from './support';
 import { installMatchMedia, resetThemeEnvironment } from './theme-support';
 
 // 홈 (D16, AC15): "캐릭터" 섹션(로딩, 오류+다시 시도, 빈 상태, 카드 그리드)과 "최근 대화" 섹션의 빈 상태.
-// 홈은 캐릭터 목록 GET /api/characters 한 번만 요청한다.
+// 홈은 캐릭터 목록 GET /api/characters 한 번과 최근 대화 GET /api/sessions?limit=20 한 번만 요청한다.
 
 beforeEach(() => {
   resetThemeEnvironment();
@@ -24,10 +22,11 @@ beforeEach(() => {
 });
 
 const LIST_CALL = 'GET /api/characters';
+const SESSIONS_CALL = 'GET /api/sessions?limit=20';
 
 describe('홈 화면 (/): 빈 상태', () => {
   it('"캐릭터" 섹션에 빈 상태 안내와 "캐릭터 만들기" CTA가 있다', async () => {
-    stubCharacterApi();
+    stubAppApi();
 
     await renderAppAt('/');
 
@@ -40,18 +39,18 @@ describe('홈 화면 (/): 빈 상태', () => {
     expect(within(section).queryByRole('list')).toBeNull();
   });
 
-  it('"최근 대화" 섹션에 빈 상태 안내가 있다 (I4 전까지 요청 없이 빈 상태)', async () => {
-    stubCharacterApi();
+  it('"최근 대화" 섹션에 빈 상태 안내가 있다 (대화가 없으면 최근 대화 목록이 비어 있다)', async () => {
+    stubAppApi();
 
     await renderAppAt('/');
 
     const section = screen.getByRole('region', { name: '최근 대화' });
     expect(within(section).getByRole('heading', { level: 2, name: '최근 대화' })).toBeTruthy();
-    expect(within(section).getByText('아직 대화가 없습니다.')).toBeTruthy();
+    expect(await within(section).findByText('아직 대화가 없습니다.')).toBeTruthy();
   });
 
   it('두 섹션의 순서는 캐릭터, 최근 대화이다', async () => {
-    stubCharacterApi();
+    stubAppApi();
 
     await renderAppAt('/');
 
@@ -59,45 +58,49 @@ describe('홈 화면 (/): 빈 상태', () => {
     expect(names).toEqual(['캐릭터', '최근 대화']);
   });
 
-  it('정확히 GET /api/characters 한 번만 요청한다 (다른 요청 없음, 오류 표시 없음)', async () => {
-    const api = stubCharacterApi();
+  it('정확히 GET /api/sessions?limit=20 한 번과 GET /api/characters 한 번만 요청한다 (다른 요청 없음, 오류 표시 없음)', async () => {
+    const api = stubAppApi();
 
     await renderAppAt('/');
     await screen.findByText('아직 캐릭터가 없습니다');
+    await screen.findByText('아직 대화가 없습니다.');
 
-    expect(api.calls()).toEqual([LIST_CALL]);
-    expect(api.requests[0]?.headers['accept']).toBe('application/json');
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL]);
+    expect(api.requests.every((request) => request.headers['accept'] === 'application/json')).toBe(true);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('"캐릭터 만들기"를 누르면 /characters/new 화면으로 이동하고, 도착만으로는 요청하지 않는다', async () => {
     const user = userEvent.setup();
-    const api = stubCharacterApi();
+    const api = stubAppApi();
     const { router } = await renderAppAt('/');
     await screen.findByText('아직 캐릭터가 없습니다');
-    expect(api.calls()).toEqual([LIST_CALL]);
+    await screen.findByText('아직 대화가 없습니다.');
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL]);
 
     await user.click(screen.getByRole('link', { name: '캐릭터 만들기' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: '캐릭터 만들기' })).toBeTruthy();
     expect(router.state.location.pathname).toBe('/characters/new');
-    expect(api.calls()).toEqual([LIST_CALL]);
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL]);
   });
 });
 
 describe('홈 화면: 로딩과 오류 (AC15)', () => {
   it('목록을 불러오는 동안 "불러오는 중…"만 보여주고, 만들기 링크와 빈 상태는 아직 없다', async () => {
     const pending = deferred<Response>();
-    stubCharacterApi([], { intercept: () => pending.promise });
+    stubAppApi([], { intercept: () => pending.promise });
     await renderAppAt('/');
 
-    expect(screen.getByText('불러오는 중…')).toBeTruthy();
+    const charactersSection = screen.getByRole('region', { name: '캐릭터' });
+    expect(within(charactersSection).getByText('불러오는 중…')).toBeTruthy();
     expect(screen.queryByRole('link', { name: '캐릭터 만들기' })).toBeNull();
     expect(screen.queryByText('아직 캐릭터가 없습니다')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
 
     pending.resolve(jsonResponse({ items: [] }));
     expect(await screen.findByText('아직 캐릭터가 없습니다')).toBeTruthy();
+    expect(await screen.findByText('아직 대화가 없습니다.')).toBeTruthy();
     expect(screen.queryByText('불러오는 중…')).toBeNull();
   });
 
@@ -105,7 +108,7 @@ describe('홈 화면: 로딩과 오류 (AC15)', () => {
     const user = userEvent.setup();
     const character = makeCharacter({ name: '불러온 캐릭터' });
     let failing = true;
-    const api = stubCharacterApi([character], {
+    const api = stubAppApi([character], {
       intercept: () => (failing ? apiErrorResponse(500, 'INTERNAL', 'Internal server error') : undefined),
     });
     await renderAppAt('/');
@@ -114,18 +117,18 @@ describe('홈 화면: 로딩과 오류 (AC15)', () => {
     expect(within(alert).getByText('캐릭터 목록을 불러오지 못했습니다.')).toBeTruthy();
     expect(screen.queryByText('아직 캐릭터가 없습니다')).toBeNull();
     expect(screen.queryByRole('link', { name: '캐릭터 만들기' })).toBeNull();
-    expect(api.calls()).toEqual([LIST_CALL]);
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL]);
 
     failing = false;
     await user.click(within(alert).getByRole('button', { name: '다시 시도' }));
 
     expect(await screen.findByRole('link', { name: '불러온 캐릭터' })).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(api.calls()).toEqual([LIST_CALL, LIST_CALL]);
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL, LIST_CALL]);
   });
 
   it('네트워크 오류나 형식이 다른 응답도 같은 오류 안내이다', async () => {
-    stubFetch(respondWith({ items: [{ id: 'not-a-uuid' }] }));
+    stubAppApi([], { intercept: () => jsonResponse({ items: [{ id: 'not-a-uuid' }] }) });
 
     await renderAppAt('/');
 
@@ -137,7 +140,7 @@ describe('홈 화면: 로딩과 오류 (AC15)', () => {
     const user = userEvent.setup();
     const retry = deferred<Response>();
     let calls = 0;
-    const api = stubCharacterApi([], {
+    const api = stubAppApi([], {
       intercept: () => {
         calls += 1;
         return calls === 1 ? apiErrorResponse(500, 'INTERNAL', 'Internal server error') : retry.promise;
@@ -149,10 +152,10 @@ describe('홈 화면: 로딩과 오류 (AC15)', () => {
 
     expect(await screen.findByText('불러오는 중…')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(api.calls()).toEqual([LIST_CALL, LIST_CALL]);
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL, LIST_CALL]);
     retry.resolve(jsonResponse({ items: [] }));
     expect(await screen.findByText('아직 캐릭터가 없습니다')).toBeTruthy();
-    expect(api.calls()).toEqual([LIST_CALL, LIST_CALL]);
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL, LIST_CALL]);
   });
 });
 
@@ -160,7 +163,7 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
   it('캐릭터마다 이름 링크(h3)와 설명 앞부분을 서버가 준 순서대로 보여주고, 만들기 링크는 하나뿐이다', async () => {
     const first = makeCharacter({ name: '예시 하나', updatedAt: '2026-03-01T00:00:00.000Z', currentVersion: { description: '첫 번째 설명입니다.' } });
     const second = makeCharacter({ name: '예시 둘', updatedAt: '2026-02-01T00:00:00.000Z', currentVersion: { description: '두 번째 설명입니다.' } });
-    const api = stubCharacterApi([second, first]);
+    const api = stubAppApi([second, first]);
 
     await renderAppAt('/');
 
@@ -175,11 +178,11 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
     expect(screen.getAllByRole('link', { name: '캐릭터 만들기' })).toHaveLength(1);
     expect(screen.getByRole('link', { name: '캐릭터 만들기' }).getAttribute('href')).toBe('/characters/new');
     expect(screen.queryByText('아직 캐릭터가 없습니다')).toBeNull();
-    expect(api.calls()).toEqual([LIST_CALL]);
+    expect(api.calls()).toEqual([SESSIONS_CALL, LIST_CALL]);
   });
 
   it('설명이 없으면 "설명이 없습니다." 자리표시자를 보여준다', async () => {
-    stubCharacterApi([makeCharacter({ name: '설명 없는 예시' })]);
+    stubAppApi([makeCharacter({ name: '설명 없는 예시' })]);
 
     await renderAppAt('/');
 
@@ -190,7 +193,7 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
 
   it('설명 미리보기는 앞 120자(코드 포인트 기준)만 보여주고 "…"을 붙인다', async () => {
     const preview = `${'가'.repeat(119)}😀나다라`;
-    stubCharacterApi([], {
+    stubAppApi([], {
       intercept: (request) =>
         request.path === '/api/characters'
           ? jsonResponse({ items: [makeCharacterSummary({ name: '긴 설명 예시', descriptionPreview: preview })] })
@@ -206,7 +209,7 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
 
   it('120자 이하의 설명은 그대로 보여준다 (생략 표시 없음)', async () => {
     const preview = '가'.repeat(120);
-    stubCharacterApi([makeCharacter({ name: '경계 예시', currentVersion: { description: preview } })]);
+    stubAppApi([makeCharacter({ name: '경계 예시', currentVersion: { description: preview } })]);
 
     await renderAppAt('/');
 
@@ -215,7 +218,7 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
   });
 
   it('이름과 설명은 HTML이 아니라 텍스트로만 그린다', async () => {
-    stubCharacterApi([
+    stubAppApi([
       makeCharacter({ name: '<b>굵게</b> 이름', currentVersion: { description: '<img src="x" onerror="alert(1)"> 설명' } }),
     ]);
 
@@ -228,7 +231,7 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
   });
 
   it('그리드는 375px에서 1열, 768px 이상에서 2열이 되는 클래스이고, 긴 이름은 어디서든 줄바꿈한다 (AC25)', async () => {
-    stubCharacterApi([makeCharacter({ name: '가'.repeat(80) })]);
+    stubAppApi([makeCharacter({ name: '가'.repeat(80) })]);
 
     await renderAppAt('/');
 
@@ -242,7 +245,7 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
   it('카드의 이름 링크를 누르면 상세 화면으로 이동한다', async () => {
     const user = userEvent.setup();
     const character = makeCharacter({ name: '이동 예시', currentVersion: { description: '상세에서 볼 설명' } });
-    const api = stubCharacterApi([character]);
+    const api = stubAppApi([character]);
     const { router } = await renderAppAt('/');
 
     await user.click(await screen.findByRole('link', { name: '이동 예시' }));
@@ -253,7 +256,7 @@ describe('홈 화면: 캐릭터 그리드 (AC15)', () => {
   });
 
   it('목록 안의 모든 링크와 제목은 접근 가능한 이름이 있다', async () => {
-    stubCharacterApi([makeCharacter({ name: '이름 예시' }), makeCharacter({ name: '이름 예시 둘' })]);
+    stubAppApi([makeCharacter({ name: '이름 예시' }), makeCharacter({ name: '이름 예시 둘' })]);
 
     await renderAppAt('/');
     await screen.findByRole('list', { name: '캐릭터' });

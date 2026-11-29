@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-29
 
-> M1 I3(캐릭터 CRUD + 버전 발행 + 편집기) 기준 실제 구성이다. vitest 결과: **88 파일 / 2337 테스트 통과** (2회차 검증, typecheck·lint·`make db-drift`·web build도 통과, 2026-11-29). 이전 기준: I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3에서 실행했고(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
+> M1 I4(세션·모델 선택) 기준 실제 구성이다. vitest 결과: **100 파일 / 2836 테스트 통과** (3회차 검증, 2026-11-29). 이전 기준: I4 1회차 100 / 2825, 2회차 100 / 2833, I3 3회차 88 / 2339, I3 2회차 88 / 2337, I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3·I4 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3·I4에서 실행했고(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`, `M1 대화·모델 선택`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
 
 ## 테스트 종류와 도구
 
@@ -85,6 +85,36 @@ I3에서 새로 생긴 테스트 파일 17개이다 (71개 → 88개).
 
 토크나이저 일치 테스트를 직접 돌리려면 먼저 `make tokenizers`로 캐시를 받는다 (`make test`는 캐시가 없으면 이 테스트만 건너뛴다).
 
+### M1 I4에서 추가된 테스트 (2026-11-29)
+
+I4에서 새로 생긴 테스트 파일 12개이다 (88개 → 100개).
+
+| 위치 | 내용 |
+|---|---|
+| `packages/shared/test/macros.test.ts` | `substituteMacros`(대소문자 무시, 한 번만 치환, 공백 포함·다른 매크로 유지, 치환값 재검사 없음)와 `macroUserName`(ko "사용자", 그 외 "User") |
+| `packages/shared/test/sessions.test.ts` | 세션 zod 스키마: 제목(trim, 80자, NUL·단독 서러게이트), 생성 기본값, `greetingIndex` 범위, strict(알 수 없는 키, `rerankMode`), 수정 최소 1개, 목록 쿼리 `limit` 정규식(`1e1`, 공백, 0, 201 거부), 메시지 쿼리가 모든 키를 거부 |
+| `packages/shared/test/models.test.ts` | `/api/models` 응답 스키마 (`installed` null, `purposes`) |
+| `packages/db/test/integration/session-repository.int.test.ts` | 저장소 통합 테스트(AC1~AC17, AC21). 기본값·고정 버전, 첫 인사 메시지(원문, 빈/공백 인사는 메시지 없음, `active_leaf_id`), 오류 우선순위, **잠금 SQL 텍스트**(`for share` 단일 테이블, 페르소나 `for share`), **생성 대 페르소나 삭제**(결정적 잠금 순서 + 20쌍 동시 실행), **생성 대 캐릭터 삭제**, **생성 대 발행**(발행이 `FOR NO KEY UPDATE`로 기다리고 반대도 성립, 20개 생성 + 1개 발행), 모든 경로의 가시성(삭제된 대화·삭제된 캐릭터), 목록 정렬·`limit`·미리보기·**EXPLAIN 정렬 테스트**, 수정(`last_active_at` 불변, 재조회 실패 시 `not_found`), 삭제, 활성 경로 |
+| `apps/api/test/sessions.http.test.ts` | 가짜 저장소로 HTTP 계약(상태 코드·에러 본문·우선순위), 가드·Host 허용 목록, `?before=`/`?limit=` 메시지 쿼리 400 |
+| `apps/api/test/models.http.test.ts` | 가짜 Ollama 클라이언트로 `/api/models`: 정상, 장애(200, `installed` null), 접근 제어 |
+| `apps/api/test/integration/sessions.int.test.ts` | `createApp` + 컨테이너로 생성→조회→목록→메시지→수정→삭제→404 종단 흐름, 오류 응답, **세션 API가 Ollama에 요청하지 않음**, 가시성·개수(페르소나·캐릭터 `sessionCount`), 가드(DB 변경 없음), 혼합 동시성(생성 + 페르소나 삭제 + 캐릭터 삭제 + 발행에서 500·데드락 없음) |
+| `apps/api/test/integration/models.int.test.ts` | `createApp`으로 정상, Ollama 장애·멈춤(시간 제한 안에 200 `down`), 접근 제어 |
+| `apps/web/test/new-session-dialog.test.tsx` | "새 대화" 대화상자: 열기·닫기·포커스, 페르소나·모델·첫 인사 선택, 시작(요청 1회, `aria-disabled`/`aria-busy`), 오류 처리(404/409/400 매핑), 모델 목록 로딩·실패 시 폴백 |
+| `apps/web/test/session-display.test.ts` | 표시 순수 함수 (기본 제목, 매크로 치환, 미리보기 줄임) |
+| `apps/web/test/session-list.test.tsx` | 홈 "최근 대화"(상태·항목)와 캐릭터 상세 "이 캐릭터와의 대화" |
+| `apps/web/test/session-page.test.tsx` | 대화 화면: 헤더, 제목 인라인 수정, 모델 선택(되돌리기·안내), 메시지, 삭제, 찾을 수 없음·불러오기 실패, **제목·모델 저장이 겹칠 때 `useUpdateSession` 직렬화** |
+
+기존 테스트도 갱신했다: `packages/adapters/test/models-config.test.ts`(`selectableChatProfile`), `packages/db/test/integration/{character-repository,persona-repository}.int.test.ts`와 `support.ts`(`waitForLockWaiter`의 `expectedWaiters`/`queryPattern` 인자), `apps/api/test/integration/api-dist-smoke.int.test.ts`, `apps/web/test/{app,home-page,character-detail,routing,settings-personas}.test.tsx`와 `support.tsx`(홈이 `GET /api/sessions?limit=20`, 캐릭터 상세가 `GET /api/sessions?characterId=<id>`도 호출하므로 정확한 호출 단언 갱신, `PlaceholderPage` 삭제로 `/sessions/<uuid>` 딥링크 단언 변경).
+
+**경쟁(race) 테스트 패턴 (DB 저장소 통합 테스트)**
+
+- `withWideRepositories(connections, run)` (`session-repository.int.test.ts`): 동시 호출 수 이상의 연결을 허용하는 **전용 넓은 풀**(`max: connections`, `applicationName: 'lcc-db-test-wide'`)에서 세 저장소(세션·캐릭터·페르소나)를 만들어 `run`에 넘기고 끝나면 풀을 닫는다. 공용 풀(max 4)에서는 drizzle `transaction()`이 `pool.connect()`를 먼저 호출하고 pg-pool 대기열이 FIFO라 먼저 넘긴 20개 호출이 뒤의 20개보다 항상 앞서 실행되어 경쟁이 사라지기 때문이다.
+- 20쌍 테스트는 생성과 삭제(`remove`)를 **교차 배치**(`create`, `remove`, `create`, `remove`…)해 서로 겹치게 하며, 검증은 "500 없음, 40P01 없음, 삭제된 페르소나·캐릭터에 붙은 세션 없음"이다. 실제로 겹쳤는지 확인하는 단언은 없다 (후속 LOW, [프로젝트 현황](PROJECT_STATUS.md#i4-후속-작업-i4-리뷰qa에서-도출)). 잠금 순서의 정확성은 별도 **결정적 테스트**(한 연결이 잠금을 쥔 채 멈추고 다른 호출이 기다리는지 확인)가 보장한다.
+- `waitForLockWaiter(pool, expectedWaiters = 1, queryPattern = '%')` (`packages/db/test/integration/support.ts`): 최대 10초 동안, `wait_event_type = 'Lock'`이고 `pg_blocking_pids`가 비어 있지 않은 **활성** 백엔드(자기 자신 제외, 같은 데이터베이스)가 `expectedWaiters`개 이상일 때 돌아온다. `queryPattern`(`ILIKE`)으로 막힌 문장을 좁힐 수 있다.  대기 판정을 활성 상태·차단 PID 조건으로 좁혔다 (I4 리뷰 반영).
+- **EXPLAIN 정렬 테스트**: 목록 쿼리를 캡처해 (1) SQL 텍스트가 `order by "last_active_at" desc nulls last, "id" asc`인지 확인하고, (2) 트랜잭션 안에서 `SET LOCAL enable_sort = off` 후 `EXPLAIN (FORMAT JSON)`을 실행해 계획에 평범한 `Sort` 노드가 없고 `chat_sessions_owner_last_active_idx`를 쓰는지 확인한다 (`Incremental Sort`는 인덱스 순서를 쓰므로 허용). **대조군** 테스트는 `nulls last`를 뺀 같은 쿼리에서 `Sort`가 남는 것을 확인해 단언이 실제로 구분함을 보인다.
+
+**웹 `stubAppApi` (`apps/web/test/support.tsx`)**: 캐릭터(`stubCharacterApi`), 페르소나(`stubPersonaApi`)에 더해 `/api/sessions`(목록, 생성, 상세, 수정, 삭제, 메시지)와 `/api/models`를 **메모리에서 서버 규칙대로** 처리하는 앱 전체 대역 서버다. 옵션 `sessions`, `messages`(대화 ID별 활성 경로), `models`, `interceptApi`(캐릭터 이외 요청 가로채기)를 받으며, 호출 기록(`requests`/`calls`/`mutations`)은 모든 경로를 합친 것이다. 미리보기는 서버처럼 원문 200자로 자른다 (`SESSION_MESSAGE_PREVIEW_LENGTH`).
+
 ### 정적 인프라 테스트 (M0 보강)
 
 `packages/testing/test/infra-config.test.ts`는 설정 파일을 직접 읽어 보안 불변식을 지킨다: `server.allowedHosts: true` 금지(DNS rebinding 방어), Vite 프록시 `changeOrigin: false`, kafka-ui의 `tools` 프로필·`restart: "no"`, `.gitignore`의 `/data/`와 비밀·초안 경로(`git check-ignore` 케이스), `.github/` 템플릿 구조·기본 브랜치 선언·상대 링크 금지, `.github/`·`SECURITY.md`·`CLAUDE.md`의 개인 정보 스캔, Makefile(`make -n`)의 `PROMPT` 처리. `packages/db/test/migration-files.test.ts`는 `0000`~`0002` 순서·저널·스냅샷과 `characters_current_version_id_idx` 유지 등을 검사한다. 스키마와 마이그레이션 일치는 `make db-drift`로 별도 확인한다.
@@ -161,9 +191,24 @@ I2 QA에서 브라우저로 확인하지 못한 항목: 삭제 대화상자의 "
 
 I3 QA에서 브라우저로 확인하지 못한 항목: 삭제 대화상자의 "대화 N개"(N>0)는 대화를 만들 수 없어 실행하지 못했다 (I4 이후 확인). 375px은 1회차에 iframe으로 확인했고 2회차 회귀는 500px까지만 부분 확인했다.
 
+### M1 대화·모델 선택 (M1 I4, 재사용 가능)
+
+사전 조건: `make dev` (api + web + Postgres 기동, `make migrate && make seed` 완료), 캐릭터와(선택) 페르소나가 있어야 한다. Ollama는 꺼져 있어도 생성·변경이 가능하다 (모델 설치 여부 표시만 달라짐). `http://127.0.0.1:5173/`.
+
+1. **새 대화 대화상자**: 캐릭터 상세의 "새 대화" → 대화상자(이름 "새 대화"), 초점이 안으로 이동. 페르소나(기본 페르소나 미리 선택, "페르소나 없음" 선택 가능), 모델(`defaults.chat`이 "(기본)", 알려진 미설치는 "(미설치)" 비활성 + `ollama pull` 안내), "첫 인사"(첫 인사 + 대체 인사, 긴 미리보기는 "전체 보기"/"접기"). "취소"·Esc로 닫으면 포커스가 "새 대화" 버튼으로 돌아온다.
+2. **시작은 한 번만**: "대화 시작"을 연타해도 `POST /api/sessions`는 1회. 요청 중 버튼이 `aria-disabled`/`aria-busy`이고 Esc·취소가 막힌다. 성공하면 `/sessions/<id>`로 이동한다.
+3. **Ollama 중지** (`/api/models` down): 대화상자에 "Ollama에 연결할 수 없어 설치 여부를 확인하지 못했습니다" 경고, 모든 chat 모델이 활성화되고 대화 생성이 된다. 모델 목록 로딩·실패 중에는 모델 선택이 비활성화되고 안내 문구가 `aria-describedby`로 연결된다.
+4. **대화 화면**: 제목(`h2`, 기본 제목 "<캐릭터 이름> · <일시>"), "제목 수정"(Enter/저장, Esc/취소, 변경 없으면 요청 없음, 80자 초과 오류), 캐릭터 이름 링크, 페르소나 이름 또는 "페르소나 없음", 모델 선택(변경 즉시 저장, polite 안내 "다음 응답부터 <모델>을 사용합니다", 실패 시 되돌림과 오류). **제목 저장 중 모델을 바꿔도 두 변경이 모두 보존된다**(직렬화). 첫 인사가 말풍선으로 줄바꿈과 함께 텍스트로만 표시되고 `{{char}}`/`{{user}}`가 현재 이름으로 치환된다 (페르소나가 없으면 "사용자"/"User"). 입력창은 없고 "메시지 전송은 아직 지원되지 않습니다"가 보인다.
+5. **삭제**: "대화 삭제" → 확인 대화상자(표시 제목) → 삭제하면 홈으로 이동해 "삭제했습니다" 안내. 다른 탭에서 이미 지운 대화를 지우면 "이미 삭제된 대화입니다." 안내.
+6. **목록**: 홈 "최근 대화"(최근 20개, 로딩·오류+"다시 시도"·"아직 대화가 없습니다.", 제목·캐릭터 이름·미리보기(치환 후 120자)·시각)와 캐릭터 상세 "이 캐릭터와의 대화". 정렬은 최근 활동순.
+7. **삭제 대화상자의 대화 수 (I2·I3에서 이월)**: 캐릭터 삭제 대화상자의 "이 캐릭터와의 대화 N개도 함께 숨겨집니다.", 페르소나 삭제 대화상자의 "이 페르소나를 쓰는 대화 N개는 페르소나 없이 계속됩니다", 설정의 페르소나 목록 "대화 N개"(N>0)를 확인하고, 대화·캐릭터 삭제 뒤 개수가 맞는지 본다. 삭제된 페르소나를 쓰던 대화는 "페르소나 없음"으로 표시되고 계속 쓸 수 있다.
+8. **오류 처리**: 대화상자에서 시작하는 동안 캐릭터가 삭제되면 404("이 캐릭터는 삭제되었습니다."), 다른 탭에서 새 버전을 발행해 409(최신 정보 다시 불러오기), 페르소나 삭제 404 → 선택 초기화.
+9. **접근성·반응형**: axe 위반 0 (라이트·다크), 콘솔 오류 없음, 375px에서 가로 스크롤 없음, 키보드만으로 전체 흐름.
+10. **API 직접 확인(`curl`, `Origin` 필요)**: `PATCH /api/sessions/<id>`에 `{"personaId": null}`·`{"rerankMode": "on"}`는 400, `GET /api/sessions/<id>/messages?before=x`는 400, 존재하지 않는 `modelProfileId`는 400.
+
 ### 후보 (M1 이후)
 
-캐릭터 생성 → 세션 생성 → 스트리밍 채팅 → 취소/재개 → 재생성/분기 전환 → 아바타 생성.
+스트리밍 채팅 → 취소/재개 → 재생성/분기 전환 → 아바타 생성.
 
 ## 테스트 계정
 

@@ -141,6 +141,7 @@ sequenceDiagram
 - 집계: postgres가 down이면 `down`(503). 아니면 kafka down, ollama down, 기본 chat/embed 모델 미설치 중 하나라도 해당하면 `degraded`. 그 외 `ok`. reranker/imageGenerator는 M0에서 집계에 영향 없음.
 - Kafka 프로브는 실패 시 admin 클라이언트를 disconnect(librdkafka 재연결 소음 방지)하고 다음 체크에서 재연결한다. 타임아웃으로 중단된 점검은 `TIMEOUT`으로 분류한다.
 - 응답 계약은 [API 명세](API.md).
+- Ollama HTTP 클라이언트는 정적 `OllamaModule`(`apps/api/src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`)이 제공하고 `HealthModule`과 `ModelsModule`(`GET /api/models`, 같은 `HEALTH_TIMEOUT_MS`로 제한)이 같은 인스턴스를 쓴다 (M1 I4, [ADR-033](DECISIONS.md)).
 
 ### Host 허용 목록과 프록시 계층 (M0 보강)
 

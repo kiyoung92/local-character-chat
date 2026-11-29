@@ -9,7 +9,12 @@ import type {
   CharacterTokenEstimate,
   CharacterVersion,
   HealthResponse,
+  ModelListItem,
+  ModelListResponse,
   Persona,
+  Session,
+  SessionMessage,
+  SessionSummary,
 } from '@lcc/shared';
 import {
   CHARACTER_DEFINITION_TOKEN_BUDGET,
@@ -19,11 +24,19 @@ import {
   CharacterVersionIdSchema,
   CreateCharacterRequestSchema,
   CreatePersonaRequestSchema,
+  CreateSessionRequestSchema,
+  ModelListItemSchema,
+  ModelListResponseSchema,
   ModelProfileIdSchema,
   PersonaIdSchema,
   PublishCharacterVersionRequestSchema,
+  SESSION_MESSAGE_PREVIEW_LENGTH,
+  SessionMessageSchema,
+  SessionSchema,
+  SessionSummarySchema,
   UpdateCharacterRequestSchema,
   UpdatePersonaRequestSchema,
+  UpdateSessionRequestSchema,
 } from '@lcc/shared';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -40,11 +53,15 @@ export function renderWithQuery(ui: ReactElement): RenderResult & { readonly que
 
 // 실제 앱과 같은 라우트 트리(createAppRouter)를 메모리 히스토리로 렌더링한다.
 // 초기 로드를 마친 뒤 렌더링하므로 반환 직후 첫 화면을 바로 조회할 수 있다.
-export async function renderAppAt(path: string): Promise<RenderResult & { readonly queryClient: QueryClient; readonly router: ReturnType<typeof createAppRouter> }> {
+// queryDefaults: 기본 쿼리 옵션을 덮어쓴다 (예: 화면의 retry 설정이 QueryClient 기본 재시도를 어떻게 다루는지 볼 때)
+export async function renderAppAt(
+  path: string,
+  queryDefaults: { readonly retry?: boolean | number; readonly retryDelay?: number } = {},
+): Promise<RenderResult & { readonly queryClient: QueryClient; readonly router: ReturnType<typeof createAppRouter> }> {
   // jsdom은 window.scrollTo를 구현하지 않아 라우터의 스크롤 복원이 경고를 쏟아낸다. 빈 함수로 대체한다 (setup이 매 테스트 뒤 복원).
   vi.stubGlobal('scrollTo', vi.fn());
   // retryDelay 0: 쿼리가 자체 retry 옵션을 가진 화면(캐릭터 상세/편집)도 재시도를 기다리지 않고 빠르게 끝난다
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0, ...queryDefaults } } });
   const history = createMemoryHistory({ initialEntries: [path] });
   const router = createAppRouter({ queryClient, history });
   await router.load();
@@ -534,6 +551,318 @@ export function stubCharacterApi(initial: readonly Character[] = [], options: Ch
       deleted.add(id);
       if (index >= 0) {
         state.splice(index, 1);
+      }
+    },
+  };
+}
+
+// --- 대화(세션)와 모델 ---
+
+let sessionSequence = 0;
+
+export type SessionOverrides = Partial<Omit<Session, 'character' | 'characterVersion'>> & {
+  readonly character?: Partial<Session['character']>;
+  readonly characterVersion?: Partial<Session['characterVersion']>;
+};
+
+// 예시 값으로만 만든 대화 (스키마로 검증한다). 제목은 기본이 ''(= 기본 제목 표시), 페르소나는 없음.
+export function makeSession(overrides: SessionOverrides = {}): Session {
+  sessionSequence += 1;
+  const { character, characterVersion, ...rest } = overrides;
+  return SessionSchema.parse({
+    id: globalThis.crypto.randomUUID(),
+    title: '',
+    character: { id: globalThis.crypto.randomUUID(), name: `예시 캐릭터 ${String(sessionSequence)}`, ...character },
+    characterVersion: { id: globalThis.crypto.randomUUID(), versionNo: 1, lang: 'ko', ...characterVersion },
+    persona: null,
+    modelProfileId: 'qwen3-8b',
+    greetingIndex: 0,
+    lastActiveAt: '2026-03-04T05:06:07.000Z',
+    createdAt: '2026-03-04T05:06:07.000Z',
+    ...rest,
+  });
+}
+
+export type SessionSummaryOverrides = Partial<Omit<SessionSummary, 'character' | 'characterVersion'>> & {
+  readonly character?: Partial<SessionSummary['character']>;
+  readonly characterVersion?: Partial<SessionSummary['characterVersion']>;
+};
+
+export function makeSessionSummary(overrides: SessionSummaryOverrides = {}): SessionSummary {
+  sessionSequence += 1;
+  const { character, characterVersion, ...rest } = overrides;
+  return SessionSummarySchema.parse({
+    id: globalThis.crypto.randomUUID(),
+    title: '',
+    character: { id: globalThis.crypto.randomUUID(), name: `예시 캐릭터 ${String(sessionSequence)}`, ...character },
+    characterVersion: { id: globalThis.crypto.randomUUID(), versionNo: 1, lang: 'ko', ...characterVersion },
+    persona: null,
+    modelProfileId: 'qwen3-8b',
+    lastMessagePreview: null,
+    lastActiveAt: '2026-03-04T05:06:07.000Z',
+    createdAt: '2026-03-04T05:06:07.000Z',
+    ...rest,
+  });
+}
+
+// 대화의 메시지 (기본: 첫 인사처럼 보이는 assistant 메시지)
+export function makeSessionMessage(overrides: Partial<SessionMessage> = {}): SessionMessage {
+  return SessionMessageSchema.parse({
+    id: globalThis.crypto.randomUUID(),
+    parentId: null,
+    role: 'assistant',
+    content: '',
+    status: 'complete',
+    modelProfileId: null,
+    createdAt: '2026-03-04T05:06:07.000Z',
+    editedAt: null,
+    ...overrides,
+  });
+}
+
+// 모델 항목 (스키마로 검증한다). 기본: 설치된 chat 프로필
+export function makeModelItem(overrides: Partial<ModelListItem> = {}): ModelListItem {
+  return ModelListItemSchema.parse({
+    profileId: 'qwen3-8b',
+    model: 'qwen3:8b',
+    kind: 'chat',
+    purposes: ['chat', 'summarize'],
+    installed: true,
+    isDefault: false,
+    ...overrides,
+  });
+}
+
+// /api/models 응답 예시: 기본 chat 모델(설치됨), 미설치 chat 모델, summarize 전용 프로필, embed 프로필
+export function makeModels(overrides: Partial<ModelListResponse> = {}): ModelListResponse {
+  return ModelListResponseSchema.parse({
+    ollama: { status: 'up' },
+    defaultChatProfileId: 'qwen3-8b',
+    items: [
+      makeModelItem({ profileId: ModelProfileIdSchema.parse('qwen3-8b'), isDefault: true }),
+      makeModelItem({ profileId: ModelProfileIdSchema.parse('exaone-3.5-7.8b'), model: 'exaone3.5:7.8b', purposes: ['chat'], installed: false }),
+      makeModelItem({ profileId: ModelProfileIdSchema.parse('summary-only'), model: 'summary:1b', purposes: ['summarize'], installed: true }),
+      makeModelItem({ profileId: ModelProfileIdSchema.parse('bge-m3'), model: 'bge-m3', kind: 'embed', purposes: [], installed: true, isDefault: true }),
+    ],
+    ...overrides,
+  });
+}
+
+// Ollama에 연결할 수 없을 때의 /api/models 응답: 모든 installed가 null이다
+export function makeModelsOllamaDown(models: ModelListResponse = makeModels()): ModelListResponse {
+  return {
+    ...models,
+    ollama: { status: 'down' },
+    items: models.items.map((item) => ({ ...item, installed: null })),
+  };
+}
+
+export interface AppApiOptions extends CharacterApiOptions {
+  readonly personas?: readonly Persona[];
+  readonly sessions?: readonly Session[];
+  // 대화 ID별 활성 경로 메시지 (루트부터 시간 순)
+  readonly messages?: Readonly<Record<string, readonly SessionMessage[]>>;
+  readonly models?: ModelListResponse;
+  // 캐릭터 이외(페르소나, 대화, 모델) 요청을 가로채 직접 응답한다. undefined를 돌려주면 기본 동작이 처리한다.
+  readonly interceptApi?: (request: CharacterApiRequest) => Response | Promise<Response> | undefined;
+}
+
+const PREVIEW_CODE_POINTS = SESSION_MESSAGE_PREVIEW_LENGTH;
+
+// 앱 전체 대역 서버: /api/characters(stubCharacterApi), /api/personas(stubPersonaApi)에 더해
+// /api/sessions(목록, 생성, 상세, 수정, 삭제, 메시지)와 /api/models를 메모리에서 서버 규칙대로 처리한다.
+// 호출 기록(requests/calls/mutations)은 모든 경로를 합친 것이다.
+export function stubAppApi(initialCharacters: readonly Character[] = [], options: AppApiOptions = {}) {
+  const characterApi = stubCharacterApi(initialCharacters, options.intercept === undefined ? {} : { intercept: options.intercept, ...(options.estimate === undefined ? {} : { estimate: options.estimate }) });
+  const personaApi = stubPersonaApi(options.personas ?? [], {
+    intercept: (request) => options.interceptApi?.({ ...request, signal: undefined }),
+  });
+  const sessions: Session[] = [...(options.sessions ?? [])];
+  const messages = new Map<string, SessionMessage[]>(Object.entries(options.messages ?? {}).map(([id, items]) => [id.toLowerCase(), [...items]]));
+  let models: ModelListResponse = options.models ?? makeModels();
+  const requests: CharacterApiRequest[] = [];
+  let clock = 0;
+  const tick = (): string => {
+    clock += 1;
+    return new Date(Date.UTC(2026, 10, 29, 12, 0, clock)).toISOString();
+  };
+  const notFound = (message: string): Response => apiErrorResponse(404, 'NOT_FOUND', message);
+
+  const summaryOf = (session: Session): SessionSummary => {
+    const last = messages.get(session.id.toLowerCase())?.at(-1);
+    return {
+      id: session.id,
+      title: session.title,
+      character: session.character,
+      characterVersion: session.characterVersion,
+      persona: session.persona,
+      modelProfileId: session.modelProfileId,
+      lastMessagePreview: last === undefined ? null : Array.from(last.content).slice(0, PREVIEW_CODE_POINTS).join(''),
+      lastActiveAt: session.lastActiveAt,
+      createdAt: session.createdAt,
+    };
+  };
+
+  const create = (body: unknown): Response => {
+    const parsed = CreateSessionRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return validationFailed(parsed.error);
+    }
+    const request = parsed.data;
+    const character = characterApi.state.find((item) => item.id.toLowerCase() === request.characterId.toLowerCase());
+    if (character === undefined) {
+      return notFound('Character not found');
+    }
+    const version = character.currentVersion;
+    if (version.versionNo !== request.characterVersionNo) {
+      return apiErrorResponse(409, 'CONFLICT', 'Character version is out of date');
+    }
+    const greetings = [version.greeting, ...version.alternateGreetings];
+    const greeting = greetings[request.greetingIndex];
+    if (greeting === undefined) {
+      return apiErrorResponse(400, 'VALIDATION_FAILED', 'Request validation failed', [
+        { path: 'greetingIndex', message: '선택한 첫 인사가 이 캐릭터 버전에 없습니다.' },
+      ]);
+    }
+    const persona = request.personaId === null ? undefined : personaApi.state.find((item) => item.id === request.personaId);
+    if (request.personaId !== null && persona === undefined) {
+      return notFound('Persona not found');
+    }
+    const modelProfileId = request.modelProfileId ?? models.defaultChatProfileId;
+    if (!models.items.some((item) => item.profileId === modelProfileId && item.kind === 'chat' && item.purposes.includes('chat'))) {
+      return apiErrorResponse(400, 'VALIDATION_FAILED', 'Request validation failed', [
+        { path: 'modelProfileId', message: '대화에 사용할 수 없는 모델입니다.' },
+      ]);
+    }
+    const now = tick();
+    const created = SessionSchema.parse({
+      id: globalThis.crypto.randomUUID(),
+      title: '',
+      character: { id: character.id, name: character.name },
+      characterVersion: { id: version.id, versionNo: version.versionNo, lang: version.lang },
+      persona: persona === undefined ? null : { id: persona.id, name: persona.name },
+      modelProfileId,
+      greetingIndex: request.greetingIndex,
+      lastActiveAt: now,
+      createdAt: now,
+    });
+    sessions.push(created);
+    if (greeting.trim() !== '') {
+      messages.set(created.id.toLowerCase(), [makeSessionMessage({ content: greeting, createdAt: now })]);
+    }
+    return jsonResponse(created, 201);
+  };
+
+  const handleSessions = (request: CharacterApiRequest): Response => {
+    const { method, body } = request;
+    const url = new URL(request.path, 'http://localhost');
+    // ['', 'api', 'sessions', id?, 'messages'?]
+    const segments = url.pathname.split('/');
+    const id = segments[3]?.toLowerCase();
+    const sub = segments[4];
+
+    if (url.pathname === '/api/models') {
+      return method === 'GET' ? jsonResponse(models) : apiErrorResponse(405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
+    }
+    if (id === undefined) {
+      if (method === 'GET') {
+        const characterId = url.searchParams.get('characterId')?.toLowerCase();
+        const limit = Number(url.searchParams.get('limit') ?? '200');
+        const items = sessions
+          .filter((session) => characterId === undefined || session.character.id.toLowerCase() === characterId)
+          .sort((a, b) => (a.lastActiveAt === b.lastActiveAt ? a.id.localeCompare(b.id) : b.lastActiveAt.localeCompare(a.lastActiveAt)))
+          .slice(0, limit)
+          .map(summaryOf);
+        return jsonResponse({ items });
+      }
+      return method === 'POST' ? create(body) : apiErrorResponse(405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
+    }
+    const index = sessions.findIndex((session) => session.id.toLowerCase() === id);
+    const current = sessions[index];
+    if (current === undefined) {
+      return notFound('Session not found');
+    }
+    if (sub === 'messages' && method === 'GET') {
+      return jsonResponse({ items: messages.get(id) ?? [] });
+    }
+    if (sub === undefined && method === 'GET') {
+      return jsonResponse(current);
+    }
+    if (sub === undefined && method === 'PATCH') {
+      const parsed = UpdateSessionRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        return validationFailed(parsed.error);
+      }
+      const { modelProfileId } = parsed.data;
+      if (
+        modelProfileId !== undefined &&
+        !models.items.some((item) => item.profileId === modelProfileId && item.kind === 'chat' && item.purposes.includes('chat'))
+      ) {
+        return apiErrorResponse(400, 'VALIDATION_FAILED', 'Request validation failed', [
+          { path: 'modelProfileId', message: '대화에 사용할 수 없는 모델입니다.' },
+        ]);
+      }
+      const updated: Session = {
+        ...current,
+        ...(parsed.data.title === undefined ? {} : { title: parsed.data.title }),
+        ...(modelProfileId === undefined ? {} : { modelProfileId }),
+      };
+      sessions[index] = updated;
+      return jsonResponse(updated);
+    }
+    if (sub === undefined && method === 'DELETE') {
+      sessions.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    return apiErrorResponse(405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
+  };
+
+  const fetchMock = vi.fn<typeof fetch>((input, init): Promise<Response> => {
+    const path = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const rawBody: unknown = init?.body;
+    const request: CharacterApiRequest = {
+      method: init?.method ?? 'GET',
+      path,
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: typeof rawBody === 'string' ? JSON.parse(rawBody) : undefined,
+      signal: init?.signal ?? undefined,
+    };
+    requests.push(request);
+    const pathname = new URL(path, 'http://localhost').pathname;
+    if (pathname === '/api/characters' || pathname.startsWith('/api/characters/')) {
+      return characterApi.fetchMock(input, init);
+    }
+    if (pathname === '/api/personas' || pathname.startsWith('/api/personas/')) {
+      return personaApi.fetchMock(input, init);
+    }
+    if (pathname === '/api/sessions' || pathname.startsWith('/api/sessions/') || pathname === '/api/models') {
+      return Promise.resolve(options.interceptApi?.(request) ?? handleSessions(request));
+    }
+    return Promise.resolve(options.interceptApi?.(request) ?? apiErrorResponse(404, 'NOT_FOUND', 'Not found'));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  return {
+    ...characterApi,
+    fetchMock,
+    requests,
+    // 호출 순서대로 "METHOD /path?query" (모든 경로)
+    calls: (): readonly string[] => requests.map((request) => `${request.method} ${request.path}`),
+    // 저장 요청(GET 이외)만. 토큰 추정은 아무것도 저장하지 않으므로 뺀다.
+    mutations: (): readonly CharacterApiRequest[] =>
+      requests.filter((request) => request.method !== 'GET' && request.path !== '/api/characters/token-estimate'),
+    characters: characterApi,
+    personas: personaApi,
+    sessions,
+    messages,
+    setModels: (next: ModelListResponse): void => {
+      models = next;
+    },
+    // 서버 쪽에서 대화를 삭제한 것처럼 처리한다 (이후 모든 요청은 404)
+    deleteSessionElsewhere: (id: string): void => {
+      const index = sessions.findIndex((session) => session.id.toLowerCase() === id.toLowerCase());
+      if (index >= 0) {
+        sessions.splice(index, 1);
       }
     },
   };

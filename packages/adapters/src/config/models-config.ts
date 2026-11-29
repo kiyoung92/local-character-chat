@@ -1,6 +1,7 @@
 import { ModelsConfigSchema } from '@lcc/shared';
 import type {
   ChatModelProfile,
+  ChatProfilePurpose,
   EmbedModelProfile,
   ImageModelProfile,
   ModelProfile,
@@ -36,4 +37,14 @@ export function defaultImageProfile(config: ModelsConfig): ImageModelProfile | u
 // 기본 chat/embed 프로필 ID 집합 (헬스 체크의 isDefault 판정용)
 export function defaultOllamaProfileIds(config: ModelsConfig): ReadonlySet<ModelProfileId> {
   return new Set([config.defaults.chat, config.defaults.summarize, config.defaults.embed]);
+}
+
+// 세션에서 고를 수 있는 chat 프로필 (kind 'chat'이고 purposes에 purpose가 있을 때만). 설치 여부는 보지 않는다.
+export function selectableChatProfile(
+  config: ModelsConfig,
+  id: ModelProfileId,
+  purpose: ChatProfilePurpose,
+): ChatModelProfile | undefined {
+  const profile = findProfile(config, id);
+  return profile?.kind === 'chat' && profile.purposes.includes(purpose) ? profile : undefined;
 }

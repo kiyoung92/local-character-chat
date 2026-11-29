@@ -2,8 +2,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { apiErrorResponse, asButton, deferred, makeCharacter, renderAppAt, stubCharacterApi } from './support';
-import type { CharacterApiOptions } from './support';
+import { apiErrorResponse, asButton, deferred, makeCharacter, renderAppAt, stubAppApi } from './support';
+import type { AppApiOptions } from './support';
 import { installMatchMedia, resetThemeEnvironment } from './theme-support';
 
 // 캐릭터 상세와 삭제 (AC23, AC24, AC26): 요약 표시, 삭제 확인 대화상자, 삭제 뒤 홈 이동과 안내
@@ -18,9 +18,9 @@ const FAILED_LOAD_ATTEMPTS = 4;
 
 const dateTimeFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
-async function openDetail(overrides: Parameters<typeof makeCharacter>[0] = {}, options: CharacterApiOptions = {}) {
+async function openDetail(overrides: Parameters<typeof makeCharacter>[0] = {}, options: AppApiOptions = {}) {
   const character = makeCharacter({ name: '상세 예시', ...overrides });
-  const api = stubCharacterApi([character], options);
+  const api = stubAppApi([character], options);
   const rendered = await renderAppAt(`/characters/${character.id}`);
   await screen.findByRole('heading', { level: 2, name: character.name });
   return { api, character, ...rendered };
@@ -40,7 +40,7 @@ function definitionOf(term: string): HTMLElement {
 }
 
 describe('상세 화면 (결정 Q4a: 요약)', () => {
-  it('이름(h2), "버전 N · 저장 일시", 언어, 설명, 첫 인사, 목록 개수, 대화 수를 보여주고 GET 상세 하나만 요청한다', async () => {
+  it('이름(h2), "버전 N · 저장 일시", 언어, 설명, 첫 인사, 목록 개수, 대화 수를 보여주고 GET 상세 하나와 대화 목록(GET /api/sessions?characterId=) 하나만 요청한다', async () => {
     const createdAt = '2026-02-03T04:05:06.000Z';
     const { api, character } = await openDetail({
       sessionCount: 3,
@@ -64,7 +64,7 @@ describe('상세 화면 (결정 Q4a: 요약)', () => {
     expect(definitionOf('첫 인사').textContent).toBe('안녕하세요');
     expect(definitionOf('목록').textContent).toBe('대체 인사 2개 · 예시 대화 1개');
     expect(definitionOf('대화').textContent).toBe('대화 3개');
-    expect(api.calls()).toEqual([`GET /api/characters/${character.id}`]);
+    expect(api.calls()).toEqual([`GET /api/characters/${character.id}`, `GET /api/sessions?characterId=${character.id}`]);
   });
 
   it('언어 라벨은 한국어/English/日本語이다', async () => {
@@ -115,18 +115,19 @@ describe('상세 화면 (결정 Q4a: 요약)', () => {
     expect(definitionOf('설명').textContent).toBe('<img src="x" onerror="alert(1)">');
   });
 
-  it('긴 이름은 어디서든 줄바꿈하고, 제목 계층은 h1 -> h2이다 (AC25, AC26)', async () => {
+  it('긴 이름은 어디서든 줄바꿈하고, 제목 계층은 h1 -> h2 -> h3("이 캐릭터와의 대화")이다 (AC25, AC26)', async () => {
     await openDetail({ name: '가'.repeat(80) });
 
     expect(screen.getByRole('heading', { level: 2 }).className).toContain('[overflow-wrap:anywhere]');
-    expect(screen.getAllByRole('heading').map((heading) => heading.tagName)).toEqual(['H1', 'H2']);
+    expect(screen.getAllByRole('heading').map((heading) => heading.tagName)).toEqual(['H1', 'H2', 'H3']);
     expect(screen.getByRole('region', { name: '가'.repeat(80) })).toBeTruthy();
   });
 
-  it('"캐릭터 편집" 링크는 편집 화면으로 간다. 시작 대화 버튼은 없다 (I4)', async () => {
+  it('"캐릭터 편집" 링크는 편집 화면으로 간다. "새 대화" 버튼이 주 동작이고, 대화상자가 열리기 전에는 "대화 시작" 버튼이 없다 (I4)', async () => {
     const user = userEvent.setup();
     const { character, router } = await openDetail();
-    expect(screen.queryByRole('button', { name: /대화 시작|채팅 시작/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '새 대화' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '대화 시작' })).toBeNull();
     expect(screen.queryByRole('link', { name: /대화 시작|채팅 시작/ })).toBeNull();
     expect(screen.getByRole('link', { name: '캐릭터 편집' }).getAttribute('href')).toBe(`/characters/${character.id}/edit`);
 
@@ -141,7 +142,7 @@ describe('상세 화면: 로딩, 404, 오류 (AC24)', () => {
   it('불러오는 동안 "불러오는 중…"만 보여준다', async () => {
     const pending = deferred<Response>();
     const character = makeCharacter({ name: '느린 예시' });
-    stubCharacterApi([character], { intercept: () => pending.promise });
+    stubAppApi([character], { intercept: () => pending.promise });
     await renderAppAt(`/characters/${character.id}`);
 
     expect(screen.getByText('불러오는 중…')).toBeTruthy();
@@ -151,7 +152,7 @@ describe('상세 화면: 로딩, 404, 오류 (AC24)', () => {
 
   it('API가 404이면 전역 404가 아니라 "캐릭터를 찾을 수 없습니다"와 "홈으로 이동"을 보여주고 헤더를 유지한다', async () => {
     const user = userEvent.setup();
-    const api = stubCharacterApi();
+    const api = stubAppApi();
     await renderAppAt('/characters/123e4567-e89b-42d3-a456-426614174000');
 
     expect(await screen.findByRole('heading', { level: 2, name: '캐릭터를 찾을 수 없습니다' })).toBeTruthy();
@@ -172,7 +173,7 @@ describe('상세 화면: 로딩, 404, 오류 (AC24)', () => {
     const user = userEvent.setup();
     let failing = true;
     const character = makeCharacter({ name: '재시도 예시' });
-    const api = stubCharacterApi([character], {
+    const api = stubAppApi([character], {
       intercept: () => (failing ? apiErrorResponse(500, 'INTERNAL', 'Internal server error') : undefined),
     });
     await renderAppAt(`/characters/${character.id}`);
@@ -250,7 +251,7 @@ describe('삭제 확인 대화상자 (AC23)', () => {
     const user = userEvent.setup();
     const keep = makeCharacter({ name: '남는 예시', updatedAt: '2026-01-01T00:00:00.000Z' });
     const target = makeCharacter({ name: '삭제 대상', updatedAt: '2026-02-01T00:00:00.000Z' });
-    const api = stubCharacterApi([keep, target]);
+    const api = stubAppApi([keep, target]);
     const { router } = await renderAppAt(`/characters/${target.id}`);
     await screen.findByRole('heading', { level: 2, name: '삭제 대상' });
     await user.click(deleteButton());

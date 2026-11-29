@@ -45,6 +45,28 @@ function listItem(name: string): HTMLElement {
   return item;
 }
 
+describe('기본 재시도 유지', () => {
+  it('설정 화면의 페르소나 조회는 QueryClient 기본 재시도를 따른다: 첫 조회가 실패해도 재시도로 목록을 보여준다', async () => {
+    const persona = makePersona({ name: '재시도로 불러온 페르소나' });
+    let failedOnce = false;
+    const api = stubPersonaApi([persona], {
+      intercept: (request) => {
+        if (request.method === 'GET' && !failedOnce) {
+          failedOnce = true;
+          return apiErrorResponse(500, 'INTERNAL', 'Internal server error');
+        }
+        return undefined;
+      },
+    });
+
+    await renderAppAt('/settings', { retry: 1, retryDelay: 10 });
+
+    expect(await screen.findByRole('heading', { level: 4, name: '재시도로 불러온 페르소나' })).toBeTruthy();
+    expect(api.requests.filter((request) => request.method === 'GET')).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('로딩, 오류, 빈 상태 (AC2.6)', () => {
   it('"설정"(h2)과 "페르소나"(h3) 제목이 있다', async () => {
     await openSettings();

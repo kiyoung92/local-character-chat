@@ -1,4 +1,5 @@
-import { HealthResponseSchema } from '@lcc/shared';
+import { createDbClient, runMigrations } from '@lcc/db';
+import { HealthResponseSchema, ModelListResponseSchema, SessionListResponseSchema } from '@lcc/shared';
 import http from 'node:http';
 
 import {
@@ -218,5 +219,69 @@ describe('api dist: Host 허용 목록 (DNS rebinding 방어)', () => {
     const exposed = await startApi({ API_HOST: '0.0.0.0' });
     const warning = exposed.managed.stdoutLines.map(parseJsonLine).find((entry) => entry?.['msg'] === 'API_HOST is not a loopback address; the api is reachable from other hosts');
     expect(warning).toMatchObject({ level: 40, host: '0.0.0.0' });
+  });
+});
+
+describe('api dist: 세션/모델 모듈 DI (M1 I4)', () => {
+  beforeAll(async () => {
+    // 세션 목록은 chat_sessions를 조회하므로 마이그레이션된 DB가 필요하다
+    const client = createDbClient(postgres.url, { max: 1, applicationName: 'lcc-api-dist-smoke-migrate' });
+    try {
+      await runMigrations(client.db);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('GET /api/sessions는 마이그레이션된 DB에서 200 { items: [] }이다 (SessionsModule이 tsc 출력에서 연결됨)', async () => {
+    const { baseUrl } = await startApi();
+
+    const response = await fetch(`${baseUrl}/api/sessions`);
+
+    expect(response.status).toBe(200);
+    expect(SessionListResponseSchema.parse(await response.json())).toEqual({ items: [] });
+  });
+
+  it('GET /api/sessions의 잘못된 limit은 400이고 존재하지 않는 대화는 404다', async () => {
+    const { baseUrl } = await startApi();
+
+    const badLimit = await fetch(`${baseUrl}/api/sessions?limit=0`);
+    const missing = await fetch(`${baseUrl}/api/sessions/00000000-0000-4000-8000-000000000009`);
+
+    expect(badLimit.status).toBe(400);
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: 'NOT_FOUND', message: 'Session not found' } });
+  });
+
+  it('GET /api/models는 200이고 스텁 설치 목록을 반영한다 (ModelsModule과 공유 OllamaModule이 연결됨)', async () => {
+    const { baseUrl } = await startApi();
+
+    const response = await fetch(`${baseUrl}/api/models`);
+    const body = ModelListResponseSchema.parse(await response.json());
+
+    expect(response.status).toBe(200);
+    expect(body.ollama.status).toBe('up');
+    expect(body.defaultChatProfileId).toBe('qwen3-8b');
+    expect(body.items.find((item) => item.profileId === 'qwen3-8b')?.installed).toBe(true);
+    expect(body.items.find((item) => item.profileId === 'gemma3-12b')?.installed).toBe(false);
+  });
+
+  it('허용되지 않은 Host로 보낸 /api/sessions, /api/models는 421이다', async () => {
+    const { baseUrl } = await startApi();
+
+    expect((await requestWithHost(baseUrl, '/api/sessions', 'evil.example')).status).toBe(421);
+    expect((await requestWithHost(baseUrl, '/api/models', 'evil.example')).status).toBe(421);
+  });
+
+  it('교차 출처 POST /api/sessions는 403이다', async () => {
+    const { baseUrl } = await startApi();
+
+    const response = await fetch(`${baseUrl}/api/sessions`, {
+      method: 'POST',
+      headers: { origin: 'http://evil.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ characterId: '00000000-0000-4000-8000-000000000009', characterVersionNo: 1 }),
+    });
+
+    expect(response.status).toBe(403);
   });
 });

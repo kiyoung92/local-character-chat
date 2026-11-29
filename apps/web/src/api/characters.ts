@@ -50,7 +50,7 @@ export function fetchCharacter(id: CharacterId, signal?: AbortSignal): Promise<C
 
 // 404(삭제되었거나 없는 캐릭터)는 다시 시도해도 같으므로 재시도하지 않는다
 const MAX_RETRIES = 3;
-function retryUnlessNotFound(failureCount: number, error: unknown): boolean {
+export function retryUnlessNotFound(failureCount: number, error: unknown): boolean {
   return !isNotFoundError(error) && failureCount < MAX_RETRIES;
 }
 

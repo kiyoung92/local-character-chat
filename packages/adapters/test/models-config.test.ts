@@ -11,6 +11,7 @@ import {
   findProfile,
   loadModelsConfig,
   ollamaProfiles,
+  selectableChatProfile,
 } from '../src/index.js';
 import { WORKSPACE_ROOT, makeTempDir, registerTempDirCleanup } from './support.js';
 
@@ -227,5 +228,66 @@ profiles:
         expect(result.error.kind).toBe('config_invalid');
       }
     }
+  });
+});
+
+describe('selectableChatProfile (세션 모델 검증 규칙, AC4)', () => {
+  const id = (value: string) => ModelProfileIdSchema.parse(value);
+
+  it('chat 용도가 있는 chat 프로필은 돌려준다 (chat 전용 mistral-nemo-12b 포함)', async () => {
+    const config = await loadReal();
+
+    expect(selectableChatProfile(config, id('qwen3-8b'), 'chat')?.id).toBe('qwen3-8b');
+    expect(selectableChatProfile(config, id('mistral-nemo-12b'), 'chat')?.id).toBe('mistral-nemo-12b');
+    expect(selectableChatProfile(config, id('gemma3-12b'), 'chat')?.id).toBe('gemma3-12b');
+  });
+
+  it('실제 레지스트리의 chat 프로필 5개가 모두 chat 용도로 선택 가능하다', async () => {
+    const config = await loadReal();
+    const chatIds = config.profiles.filter((profile) => profile.kind === 'chat').map((profile) => profile.id);
+
+    expect(chatIds).toHaveLength(5);
+    expect(chatIds.filter((profileId) => selectableChatProfile(config, profileId, 'chat') !== undefined)).toEqual(chatIds);
+  });
+
+  it('embed 프로필(bge-m3)은 선택할 수 없다', async () => {
+    const config = await loadReal();
+    expect(selectableChatProfile(config, id('bge-m3'), 'chat')).toBeUndefined();
+    expect(selectableChatProfile(config, id('bge-m3'), 'summarize')).toBeUndefined();
+  });
+
+  it('image 프로필(flux2-klein-4b)은 선택할 수 없다', async () => {
+    const config = await loadReal();
+    expect(selectableChatProfile(config, id('flux2-klein-4b'), 'chat')).toBeUndefined();
+  });
+
+  it('레지스트리에 없는 ID는 undefined다', async () => {
+    const config = await loadReal();
+    expect(selectableChatProfile(config, id('nope-1'), 'chat')).toBeUndefined();
+  });
+
+  it('summarize 용도가 없는 chat 프로필(mistral-nemo-12b)은 summarize로는 선택할 수 없다', async () => {
+    const config = await loadReal();
+    expect(selectableChatProfile(config, id('mistral-nemo-12b'), 'summarize')).toBeUndefined();
+    expect(selectableChatProfile(config, id('qwen3-8b'), 'summarize')?.id).toBe('qwen3-8b');
+  });
+
+  it('chat 프로필이어도 purposes에 chat이 없으면 chat으로 선택할 수 없다', async () => {
+    const real = await loadReal();
+    const config: ModelsConfig = {
+      ...real,
+      profiles: real.profiles.map((profile) =>
+        profile.id === 'qwen3-4b' && profile.kind === 'chat' ? { ...profile, purposes: ['summarize'] } : profile,
+      ),
+    };
+
+    expect(selectableChatProfile(config, id('qwen3-4b'), 'chat')).toBeUndefined();
+    expect(selectableChatProfile(config, id('qwen3-4b'), 'summarize')?.id).toBe('qwen3-4b');
+  });
+
+  it('설치 여부는 보지 않는다: 순수 함수라 Ollama 상태 없이 레지스트리만으로 결정한다', async () => {
+    const config = await loadReal();
+    // 같은 입력은 항상 같은 프로필 객체(레지스트리 항목)를 돌려준다
+    expect(selectableChatProfile(config, id('qwen3-8b'), 'chat')).toBe(findProfile(config, id('qwen3-8b')));
   });
 });

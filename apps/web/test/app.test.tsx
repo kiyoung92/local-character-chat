@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { healthResponse, jsonResponse, renderAppAt, respondWith, stubCharacterApi, stubFetch, stubPersonaApi } from './support';
+import { healthResponse, jsonResponse, renderAppAt, respondWith, stubAppApi, stubFetch, stubPersonaApi } from './support';
 import { installMatchMedia, resetThemeEnvironment } from './theme-support';
 
 // 앱 셸(헤더, 주요 메뉴, 테마 토글)과 /status 화면 통합
@@ -116,11 +116,9 @@ describe('App 내비게이션', () => {
     expect(within(mainMenu()).getByRole('link', { name: '설정' }).getAttribute('aria-current')).toBe('page');
   });
 
-  it('제목 링크를 누르면 홈으로 이동하고, 그때 캐릭터 목록을 요청한다', async () => {
+  it('제목 링크를 누르면 홈으로 이동하고, 그때 캐릭터 목록과 최근 대화(limit 20)를 요청한다', async () => {
     const user = userEvent.setup();
-    const api = stubPersonaApi([], {
-      intercept: (request) => (request.path === '/api/characters' ? jsonResponse({ items: [] }) : undefined),
-    });
+    const api = stubAppApi();
     await renderAppAt('/settings');
     await screen.findByText('아직 페르소나가 없습니다');
     expect(api.requests.map((request) => `${request.method} ${request.path}`)).toEqual(['GET /api/personas']);
@@ -129,19 +127,25 @@ describe('App 내비게이션', () => {
 
     expect(await screen.findByRole('heading', { level: 2, name: '캐릭터' })).toBeTruthy();
     expect(await screen.findByText('아직 캐릭터가 없습니다')).toBeTruthy();
+    expect(await screen.findByText('아직 대화가 없습니다.')).toBeTruthy();
     expect(screen.queryByRole('heading', { level: 2, name: '설정' })).toBeNull();
-    expect(api.requests.map((request) => `${request.method} ${request.path}`)).toEqual(['GET /api/personas', 'GET /api/characters']);
+    expect(api.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      'GET /api/personas',
+      'GET /api/sessions?limit=20',
+      'GET /api/characters',
+    ]);
   });
 
-  it('홈에서는 어떤 메뉴도 현재 페이지로 표시되지 않고, 캐릭터 목록만 요청한다 (상태/페르소나 API 호출 없음)', async () => {
-    const api = stubCharacterApi();
+  it('홈에서는 어떤 메뉴도 현재 페이지로 표시되지 않고, 캐릭터 목록과 최근 대화만 요청한다 (상태/페르소나 API 호출 없음)', async () => {
+    const api = stubAppApi();
 
     await renderAppAt('/');
     await screen.findByText('아직 캐릭터가 없습니다');
+    await screen.findByText('아직 대화가 없습니다.');
 
     for (const link of within(mainMenu()).getAllByRole('link')) {
       expect(link.getAttribute('aria-current'), link.textContent).toBeNull();
     }
-    expect(api.calls()).toEqual(['GET /api/characters']);
+    expect(api.calls()).toEqual(['GET /api/sessions?limit=20', 'GET /api/characters']);
   });
 });
