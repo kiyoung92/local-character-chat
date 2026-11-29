@@ -5,6 +5,7 @@ import type { CharacterContent, CharacterId, PersonaId, SessionId, UserId } from
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { ZodError } from 'zod';
 
 import { createCharacterRepository, createDbClient, createPersonaRepository, createSessionRepository } from '../../src/index.js';
 import type {
@@ -1609,7 +1610,7 @@ describe('listActivePath (AC21)', () => {
     expect(await sessions.listActivePath(owner, target.id)).toEqual({ ok: true, value: [] });
   });
 
-  it('손상된 데이터의 부모 순환도 무한 반복하지 않고 각 메시지를 한 번씩만 돌려준다 (CYCLE 절)', async () => {
+  it('손상된 데이터의 부모 순환도 무한 반복하지 않고 각 메시지를 한 번씩만 돌려준다 (깊이 상한 + 첫 방문 선택)', async () => {
     const owner = await newOwner();
     const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '루트' });
     const record = await mkSession(owner, character);
@@ -1625,6 +1626,122 @@ describe('listActivePath (AC21)', () => {
     expect(path.ok && path.value).toHaveLength(3);
   });
 
+  it('순환이 꼬리(rho 모양)와 무관한 형제 가지를 함께 가진 손상 데이터도 활성 경로의 메시지를 한 번씩만 돌려준다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '' });
+    const record = await mkSession(owner, character);
+    // 꼬리: leaf -> tail2 -> tail1 -> cycle1 -> cycle3 -> cycle2 -> cycle1 (순환)
+    const cycle1 = await insertMessage(pool(), record.id, { parentId: null, role: 'assistant', content: '순환 1' });
+    const cycle2 = await insertMessage(pool(), record.id, { parentId: cycle1, role: 'user', content: '순환 2' });
+    const cycle3 = await insertMessage(pool(), record.id, { parentId: cycle2, role: 'assistant', content: '순환 3' });
+    await pool().query('UPDATE messages SET parent_id = $2 WHERE id = $1', [cycle1, cycle3]);
+    const tail1 = await insertMessage(pool(), record.id, { parentId: cycle1, role: 'user', content: '꼬리 1' });
+    const tail2 = await insertMessage(pool(), record.id, { parentId: tail1, role: 'assistant', content: '꼬리 2' });
+    const leaf = await insertMessage(pool(), record.id, { parentId: tail2, role: 'user', content: '리프' });
+    // 활성 경로 밖의 형제 가지 (돌려주면 안 된다)
+    const sibling = await insertMessage(pool(), record.id, { parentId: tail1, role: 'assistant', content: '형제 가지' });
+    await insertMessage(pool(), record.id, { parentId: sibling, role: 'user', content: '형제 가지의 자식' });
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, leaf]);
+
+    const path = await sessions.listActivePath(owner, record.id);
+    const source = await sessions.getChatContextSource(owner, record.id);
+
+    const expected = [cycle1, cycle2, cycle3, tail1, tail2, leaf].sort();
+    expect(path.ok && path.value.map((message) => message.id).sort()).toEqual(expected);
+    expect(path.ok && path.value).toHaveLength(6);
+    // 전체 순서: 메시지마다 처음 방문한 깊이(leaf 0, tail2 1, tail1 2, cycle1 3, cycle3 4, cycle2 5)의 내림차순
+    expect(path.ok && path.value.map((message) => message.id)).toEqual([cycle2, cycle3, cycle1, tail1, tail2, leaf]);
+    // 리프는 가장 얕은 깊이(0)라 항상 마지막이다
+    expect(path.ok && path.value.at(-1)?.id).toBe(leaf);
+    expect(path.ok && path.value.map((message) => message.content)).not.toContain('형제 가지');
+    expect(source.ok && source.value.activePath.map((message) => message.id)).toEqual(path.ok ? path.value.map((message) => message.id) : []);
+  });
+
+  describe('긴 선형 활성 사슬 (DB-1: 이차 시간/메모리 회귀 방지)', () => {
+    const CHAIN_LENGTH = 10_000;
+    // 개선 전 구현(CYCLE 절)은 같은 데이터에서 약 5~10초가 걸렸다. 느린 CI를 감안해 넉넉히 잡는다
+    const TIME_BOUND_MS = 3000;
+
+    // 부모 링크가 올바른 선형 사슬을 한 문장(INSERT ... SELECT)으로 넣고 active_leaf_id를 마지막 메시지로 옮긴다.
+    // 같은 문장 안의 자기 참조 FK는 문장 끝에서 검사되므로 한 번에 넣을 수 있다
+    async function buildLinearChain(sessionId: string, length: number): Promise<{ readonly rootId: string; readonly leafId: string }> {
+      await pool().query(
+        `INSERT INTO messages (id, session_id, parent_id, role, status, content, created_at)
+         SELECT linked.id, $1::uuid, linked.parent_id,
+                CASE WHEN linked.n % 2 = 1 THEN 'user' ELSE 'assistant' END,
+                'complete',
+                'message ' || linked.n::text || ' ' || repeat('가', 200),
+                timestamptz '2026-01-01T00:00:00Z' + linked.n * interval '1 millisecond'
+         FROM (
+           SELECT n, id, lag(id) OVER (ORDER BY n) AS parent_id
+           FROM (SELECT n, gen_random_uuid() AS id FROM generate_series(1, $2::int) AS n) AS chain
+         ) AS linked`,
+        [sessionId, length],
+      );
+      const ends = await pool().query<{ root_id: string; leaf_id: string }>(
+        `SELECT (SELECT id FROM messages WHERE session_id = $1 AND parent_id IS NULL) AS root_id,
+                (SELECT id FROM messages WHERE session_id = $1 AND content LIKE $2) AS leaf_id`,
+        [sessionId, `message ${String(length)} %`],
+      );
+      const row = ends.rows[0];
+      if (row === undefined) {
+        throw new Error('chain ends missing');
+      }
+      await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [sessionId, row.leaf_id]);
+      return { rootId: row.root_id, leafId: row.leaf_id };
+    }
+
+    function expectedPrefixes(length: number): readonly string[] {
+      return Array.from({ length }, (_unused, index) => `message ${String(index + 1)} `);
+    }
+
+    async function chainFixture(): Promise<{ readonly owner: UserId; readonly record: SessionRecord; readonly rootId: string; readonly leafId: string }> {
+      const owner = await newOwner();
+      const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+      const ends = await buildLinearChain(record.id, CHAIN_LENGTH);
+      return { owner, record, ...ends };
+    }
+
+    it('10,000개 메시지의 사슬을 listActivePath가 루트부터 순서대로, 제한 시간 안에 돌려준다', async () => {
+      const { owner, record, rootId, leafId } = await chainFixture();
+
+      const startedAt = performance.now();
+      const path = await sessions.listActivePath(owner, record.id);
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(path.ok).toBe(true);
+      const messages = path.ok ? path.value : [];
+      expect(messages).toHaveLength(CHAIN_LENGTH);
+      expect(messages[0]?.id).toBe(rootId);
+      expect(messages.at(-1)?.id).toBe(leafId);
+      expect(messages[0]?.parentId).toBeNull();
+      // 모든 메시지가 바로 앞 메시지를 부모로 가진다 (루트부터 순서대로)
+      expect(messages.every((message, index) => index === 0 || message.parentId === messages[index - 1]?.id)).toBe(true);
+      expect(messages.map((message) => message.content.slice(0, message.content.indexOf(' ', 8) + 1))).toEqual(expectedPrefixes(CHAIN_LENGTH));
+      expect(new Set(messages.map((message) => message.id)).size).toBe(CHAIN_LENGTH);
+      expect(elapsedMs).toBeLessThan(TIME_BOUND_MS);
+    });
+
+    it('10,000개 메시지의 사슬을 getChatContextSource가 같은 경로로, 제한 시간 안에 돌려준다', async () => {
+      const { owner, record, rootId, leafId } = await chainFixture();
+
+      const startedAt = performance.now();
+      const result = await sessions.getChatContextSource(owner, record.id);
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(result.ok).toBe(true);
+      const messages = result.ok ? result.value.activePath : [];
+      expect(messages).toHaveLength(CHAIN_LENGTH);
+      expect(messages[0]?.id).toBe(rootId);
+      expect(messages.at(-1)?.id).toBe(leafId);
+      expect(messages.map((message) => message.content.slice(0, message.content.indexOf(' ', 8) + 1))).toEqual(expectedPrefixes(CHAIN_LENGTH));
+      expect(elapsedMs).toBeLessThan(TIME_BOUND_MS);
+      // listActivePath와 같은 결과다
+      const listed = await sessions.listActivePath(owner, record.id);
+      expect(listed.ok && listed.value.map((message) => message.id)).toEqual(messages.map((message) => message.id));
+    });
+  });
+
   it('없는/삭제된/다른 소유자/삭제된 캐릭터의 대화는 not_found다 (메시지 행이 남아 있어도)', async () => {
     const owner = await newOwner();
     const other = await newOwner('example-other');
@@ -1637,5 +1754,526 @@ describe('listActivePath (AC21)', () => {
     expect(await sessions.listActivePath(other, foreign.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.listActivePath(owner, randomSessionId())).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await messageRows(removed.id)).toHaveLength(1);
+  });
+});
+
+describe('getChatContextSource (M1 I5)', () => {
+  // 읽기 전용 경로가 실제로 내보내는 SQL을 기록한다 (drizzle logger)
+  function recordingSessions(statements: string[]): SessionRepository {
+    const recordingDb = drizzle({
+      client: pool(),
+      schema,
+      logger: {
+        logQuery: (query: string): void => {
+          statements.push(query);
+        },
+      },
+    });
+    return createSessionRepository(recordingDb);
+  }
+
+  const NOT_FOUND = { ok: false, error: { kind: 'not_found' } } as const;
+
+  async function mkPersonaWith(owner: UserId, name: string, description: string): Promise<PersonaRecord> {
+    const result = await personas.create(owner, { name, description, isDefault: false });
+    if (!result.ok) {
+      throw new Error(`persona create failed: ${result.error.kind}`);
+    }
+    return result.value;
+  }
+
+  async function source(owner: UserId, id: SessionId): Promise<Awaited<ReturnType<SessionRepository['getChatContextSource']>>> {
+    return sessions.getChatContextSource(owner, id);
+  }
+
+  async function okSource(owner: UserId, id: SessionId): Promise<NonNullable<Extract<Awaited<ReturnType<SessionRepository['getChatContextSource']>>, { ok: true }>['value']>> {
+    const result = await source(owner, id);
+    if (!result.ok) {
+      throw new Error(`getChatContextSource failed: ${result.error.kind}`);
+    }
+    return result.value;
+  }
+
+  const V1 = {
+    systemPrompt: '버전 1 시스템 프롬프트 {{char}}',
+    description: '버전 1 설명',
+    personality: '버전 1 성격',
+    scenario: '버전 1 시나리오',
+    exampleDialogs: ['{{user}}: 예시 1', '{{char}}: 예시 2'],
+    postHistoryInstructions: '버전 1 후행 지시',
+    lang: 'ja',
+  } as const satisfies Partial<CharacterContent>;
+
+  it('고정된 버전의 전체 텍스트와 식별 정보를 돌려준다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', V1);
+    const record = await mkSession(owner, character, { modelProfileId: MISTRAL });
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.sessionId).toBe(record.id);
+    expect(value.modelProfileId).toBe(MISTRAL);
+    expect(value.character).toEqual({ id: character.id, name: '예시 캐릭터' });
+    expect(value.characterVersion).toEqual({
+      id: record.characterVersion.id,
+      versionNo: 1,
+      lang: 'ja',
+      systemPrompt: V1.systemPrompt,
+      description: V1.description,
+      personality: V1.personality,
+      scenario: V1.scenario,
+      exampleDialogs: V1.exampleDialogs,
+      postHistoryInstructions: V1.postHistoryInstructions,
+    });
+    expect(value.persona).toBeNull();
+  });
+
+  it('나중에 새 버전을 발행해도 대화는 옛 버전의 전체 텍스트를 계속 돌려준다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', V1);
+    const record = await mkSession(owner, character);
+    await publish(owner, character.id, 1, {
+      systemPrompt: '버전 2 시스템 프롬프트',
+      description: '버전 2 설명',
+      personality: '버전 2 성격',
+      scenario: '버전 2 시나리오',
+      exampleDialogs: ['버전 2 예시'],
+      postHistoryInstructions: '버전 2 후행 지시',
+      lang: 'en',
+    });
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.characterVersion.versionNo).toBe(1);
+    expect(value.characterVersion.lang).toBe('ja');
+    expect(value.characterVersion.systemPrompt).toBe(V1.systemPrompt);
+    expect(value.characterVersion.description).toBe(V1.description);
+    expect(value.characterVersion.personality).toBe(V1.personality);
+    expect(value.characterVersion.scenario).toBe(V1.scenario);
+    expect(value.characterVersion.exampleDialogs).toEqual(V1.exampleDialogs);
+    expect(value.characterVersion.postHistoryInstructions).toBe(V1.postHistoryInstructions);
+    expect(value.characterVersion.id).toBe(record.characterVersion.id);
+  });
+
+  it('이름은 고정 버전이 아니라 캐릭터의 현재 이름이다 (이름 변경 반영)', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '옛 이름', V1);
+    const record = await mkSession(owner, character);
+    const renamed = await characters.rename(owner, character.id, '새 이름');
+    expect(renamed.ok).toBe(true);
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.character).toEqual({ id: character.id, name: '새 이름' });
+    expect(value.characterVersion.systemPrompt).toBe(V1.systemPrompt);
+  });
+
+  it('페르소나의 이름과 설명을 돌려준다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner);
+    const persona = await mkPersonaWith(owner, '예시 준', '{{user}}는 학생이다.');
+    const record = await mkSession(owner, character, { personaId: persona.id });
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.persona).toEqual({ id: persona.id, name: '예시 준', description: '{{user}}는 학생이다.' });
+  });
+
+  it('페르소나를 수정하면 현재 값을 돌려준다 (고정되지 않는다)', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner);
+    const persona = await mkPersonaWith(owner, '이전 이름', '이전 설명');
+    const record = await mkSession(owner, character, { personaId: persona.id });
+    const updated = await personas.update(owner, persona.id, { name: '새 이름', description: '새 설명' });
+    expect(updated.ok).toBe(true);
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.persona).toEqual({ id: persona.id, name: '새 이름', description: '새 설명' });
+  });
+
+  it('페르소나가 없으면 persona는 null이다', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner));
+
+    expect((await okSource(owner, record.id)).persona).toBeNull();
+  });
+
+  it('페르소나를 삭제하면(대화의 persona_id가 NULL이 된다) persona는 null이다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner);
+    const persona = await mkPersonaWith(owner, '곧 삭제될 페르소나', '설명');
+    const record = await mkSession(owner, character, { personaId: persona.id });
+    expect((await personas.remove(owner, persona.id)).ok).toBe(true);
+
+    expect((await okSource(owner, record.id)).persona).toBeNull();
+  });
+
+  it('방어: persona_id가 남아 있어도 삭제 표시된 페르소나는 null이다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner);
+    const persona = await mkPersonaWith(owner, '삭제 표시된 페르소나', '설명');
+    const record = await mkSession(owner, character, { personaId: persona.id });
+    await pool().query('UPDATE personas SET deleted_at = now() WHERE id = $1', [persona.id]);
+    expect((await sessionRow(record.id)).persona_id).toBe(persona.id);
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.persona).toBeNull();
+    // 나머지는 그대로 읽힌다
+    expect(value.character.id).toBe(character.id);
+  });
+
+  it('activePath는 listActivePath와 같다 (첫 인사와 삽입된 메시지, 형제 가지 제외)', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '{{char}}의 첫 인사' });
+    const record = await mkSession(owner, character);
+    const root = (await messageRows(record.id))[0]?.id ?? '';
+    const user1 = await insertMessage(pool(), record.id, { parentId: root, role: 'user', content: '사용자 1' });
+    const assistant1 = await insertMessage(pool(), record.id, { parentId: user1, role: 'assistant', content: '응답 1' });
+    await insertMessage(pool(), record.id, { parentId: user1, role: 'assistant', content: '응답 1 (다른 가지)' });
+    const user2 = await insertMessage(pool(), record.id, { parentId: assistant1, role: 'user', content: '사용자 2', status: 'cancelled' });
+    await pool().query("UPDATE messages SET model_profile_id = 'qwen3-8b', edited_at = '2026-02-03T04:05:06Z' WHERE id = $1", [assistant1]);
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, user2]);
+
+    const value = await okSource(owner, record.id);
+    const listed = await sessions.listActivePath(owner, record.id);
+
+    expect(listed.ok).toBe(true);
+    expect(value.activePath).toEqual(listed.ok ? listed.value : []);
+    expect(value.activePath.map((entry) => entry.content)).toEqual(['{{char}}의 첫 인사', '사용자 1', '응답 1', '사용자 2']);
+    expect(value.activePath.map((entry) => entry.id)).toEqual([root, user1, assistant1, user2]);
+    expect(value.activePath[0]?.role).toBe('assistant');
+    expect(value.activePath[3]?.status).toBe('cancelled');
+    expect(value.activePath[2]?.editedAt?.toISOString()).toBe('2026-02-03T04:05:06.000Z');
+    expect(value.activePath[0]?.createdAt).toBeInstanceOf(Date);
+  });
+
+  it('활성 리프가 없으면(빈 첫 인사) activePath는 빈 배열이고 나머지는 읽힌다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '' });
+    const record = await mkSession(owner, character);
+    expect((await sessionRow(record.id)).active_leaf_id).toBeNull();
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.activePath).toEqual([]);
+    expect(value.character.name).toBe('예시 캐릭터');
+    expect(value.characterVersion.versionNo).toBe(1);
+  });
+
+  it('exampleDialogs는 배열로 돌려준다 (여러 개, 비어 있음)', async () => {
+    const owner = await newOwner();
+    const withExamples = await mkSession(owner, await mkCharacter(owner, '예시 A', { exampleDialogs: ['하나', '둘', '셋'] }));
+    const withoutExamples = await mkSession(owner, await mkCharacter(owner, '예시 B', { exampleDialogs: [] }));
+
+    const first = await okSource(owner, withExamples.id);
+    const second = await okSource(owner, withoutExamples.id);
+
+    expect(Array.isArray(first.characterVersion.exampleDialogs)).toBe(true);
+    expect(first.characterVersion.exampleDialogs).toEqual(['하나', '둘', '셋']);
+    expect(Array.isArray(second.characterVersion.exampleDialogs)).toBe(true);
+    expect(second.characterVersion.exampleDialogs).toEqual([]);
+  });
+
+  it('없는/삭제된 대화, 삭제된 캐릭터의 대화, 다른 소유자의 대화는 not_found다', async () => {
+    const owner = await newOwner();
+    const other = await newOwner('example-other');
+    const character = await mkCharacter(owner);
+    const removed = await mkSession(owner, character);
+    const foreign = await mkSession(owner, character);
+    const doomed = await mkCharacter(owner, '삭제될 캐릭터');
+    const orphaned = await mkSession(owner, doomed);
+    await sessions.remove(owner, removed.id);
+    await characters.remove(owner, doomed.id);
+
+    expect(await source(owner, removed.id)).toEqual(NOT_FOUND);
+    expect(await source(owner, orphaned.id)).toEqual(NOT_FOUND);
+    expect(await source(other, foreign.id)).toEqual(NOT_FOUND);
+    expect(await source(owner, randomSessionId())).toEqual(NOT_FOUND);
+    // 보이는 대화는 영향이 없다
+    expect((await source(owner, foreign.id)).ok).toBe(true);
+  });
+
+  it('읽기 트랜잭션은 BEGIN에 repeatable read와 read only를 지정하고 잠금 절을 쓰지 않는다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '인사' });
+    const record = await mkSession(owner, character);
+    const statements: string[] = [];
+
+    const result = await recordingSessions(statements).getChatContextSource(owner, record.id);
+
+    expect(result.ok).toBe(true);
+    const begins = statements.filter((statement) => /^\s*begin\b/i.test(statement));
+    expect(begins).toHaveLength(1);
+    expect(begins[0]).toMatch(/\bisolation level repeatable read\b/i);
+    expect(begins[0]).toMatch(/\bread only\b/i);
+    expect(begins[0]).not.toMatch(/\bread write\b/i);
+    // BEGIN이 첫 문장이고 COMMIT이 마지막이다
+    expect(statements[0]).toBe(begins[0]);
+    expect(statements.at(-1)).toMatch(/^\s*commit\b/i);
+    // 읽기 전용: 잠금 절과 쓰기 문장이 없다
+    for (const statement of statements) {
+      expect(statement).not.toMatch(/\bfor\s+(?:no\s+key\s+update|key\s+share|share|update)\b/i);
+      expect(statement).not.toMatch(/^\s*(?:insert|update|delete)\b/i);
+    }
+    // 본문 읽기 2개: 세션 조인 SELECT와 활성 경로 재귀 CTE
+    const reads = statements.filter((statement) => !/^\s*(?:begin|commit|rollback)\b/i.test(statement));
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toMatch(/with recursive/i);
+  });
+
+  it('리프가 없으면 재귀 CTE를 실행하지 않는다 (세션 읽기 한 번)', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const statements: string[] = [];
+
+    await recordingSessions(statements).getChatContextSource(owner, record.id);
+
+    const reads = statements.filter((statement) => !/^\s*(?:begin|commit|rollback)\b/i.test(statement));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).not.toMatch(/with recursive/i);
+  });
+
+  it('대조군: 같은 기록 방식은 옵션 없는 트랜잭션과 다른 격리/접근 모드를 구분해서 보여 준다 (감지가 실제로 동작한다)', async () => {
+    const plain: string[] = [];
+    const writable: string[] = [];
+    const recorder = (target: string[]): ReturnType<typeof drizzle<typeof schema>> =>
+      drizzle({
+        client: pool(),
+        schema,
+        logger: {
+          logQuery: (query: string): void => {
+            target.push(query);
+          },
+        },
+      });
+
+    await recorder(plain).transaction(async (tx) => {
+      await tx.execute('select 1');
+    });
+    await recorder(writable).transaction(
+      async (tx) => {
+        await tx.execute('select 1');
+      },
+      { isolationLevel: 'serializable', accessMode: 'read write' },
+    );
+
+    expect(plain[0]).toMatch(/^\s*begin\s*$/i);
+    expect(plain[0]).not.toMatch(/repeatable read/i);
+    expect(plain[0]).not.toMatch(/read only/i);
+    expect(writable[0]).toMatch(/isolation level serializable read write/i);
+    expect(writable[0]).not.toMatch(/repeatable read/i);
+    expect(writable[0]).not.toMatch(/read only/i);
+  });
+
+  it('실제 연결에서 read only 트랜잭션이 쓰기를 거부한다 (대조: 같은 옵션을 서버가 강제한다)', async () => {
+    const wide = createDbClient(database.postgres.url, { max: 1, applicationName: 'lcc-db-test-readonly' });
+    try {
+      const failure = await wide.db
+        .transaction(
+          async (tx) => {
+            await tx.execute("update chat_sessions set title = 'x' where false");
+          },
+          { isolationLevel: 'repeatable read', accessMode: 'read only' },
+        )
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+
+      expect(failure).toBeInstanceOf(Error);
+      expect(JSON.stringify(failure, Object.getOwnPropertyNames(failure))).toMatch(/read-only transaction|25006/);
+    } finally {
+      await wide.close();
+    }
+  });
+
+  it('읽기만 한다: 대화 행(last_active_at, active_leaf_id 포함)과 메시지 행이 호출 전후로 완전히 같다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '인사' });
+    const persona = await mkPersonaWith(owner, '예시 준', '설명');
+    const record = await mkSession(owner, character, { personaId: persona.id });
+    const root = (await messageRows(record.id))[0]?.id ?? '';
+    const user1 = await insertMessage(pool(), record.id, { parentId: root, role: 'user', content: '사용자 1' });
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, user1]);
+    await setLastActiveAt(record.id, OLD_TIMESTAMP);
+
+    // xmin(행을 마지막으로 쓴 트랜잭션)까지 포함해 비교한다: 값이 같아도 다시 쓰면 xmin이 바뀐다
+    const snapshot = async (): Promise<readonly unknown[]> => {
+      const sessionsResult = await pool().query<{ row: unknown }>('SELECT jsonb_build_object($$xmin$$, xmin::text, $$row$$, to_jsonb(s)) AS row FROM chat_sessions s ORDER BY s.id');
+      const messagesResult = await pool().query<{ row: unknown }>('SELECT jsonb_build_object($$xmin$$, xmin::text, $$row$$, to_jsonb(m)) AS row FROM messages m ORDER BY m.id');
+      const personasResult = await pool().query<{ row: unknown }>('SELECT jsonb_build_object($$xmin$$, xmin::text, $$row$$, to_jsonb(p)) AS row FROM personas p ORDER BY p.id');
+      const charactersResult = await pool().query<{ row: unknown }>('SELECT jsonb_build_object($$xmin$$, xmin::text, $$row$$, to_jsonb(c)) AS row FROM characters c ORDER BY c.id');
+      return [sessionsResult.rows, messagesResult.rows, personasResult.rows, charactersResult.rows];
+    };
+    const before = await snapshot();
+
+    const first = await okSource(owner, record.id);
+    const second = await okSource(owner, record.id);
+
+    expect(first.activePath).toHaveLength(2);
+    expect(second).toEqual(first);
+    expect(await snapshot()).toEqual(before);
+    const row = await sessionRow(record.id);
+    expect(row.last_active_at.toISOString()).toBe(OLD_TIMESTAMP);
+    expect(row.active_leaf_id).toBe(user1);
+  });
+
+  describe('손상된 행은 데이터를 돌려주지 않고 거부한다 (DB-2/DB-3: jsonb/lang 읽기 규칙)', () => {
+    // character_versions는 UPDATE 트리거로 불변이고 INSERT는 막지 않는다. 그래서 트리거를 끄지 않고(최소 침습),
+    // 저장소를 거치지 않고 잘못된 값의 버전 행을 새로 INSERT한 뒤 대화의 character_version_id만 그 행으로 옮긴다
+    // (chat_sessions에는 불변 트리거가 없다). 같은 방법으로 앱 밖에서 쓰인 손상 행을 흉내 낸다.
+    async function pinCorruptedVersion(owner: UserId, overrides: { readonly lang?: string; readonly exampleDialogsJson?: string }): Promise<SessionRecord> {
+      const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '인사' });
+      const record = await mkSession(owner, character);
+      const inserted = await pool().query<{ id: string }>(
+        `INSERT INTO character_versions (character_id, version_no, lang, example_dialogs, prompt_hash)
+         VALUES ($1, 2, $2, $3::jsonb, 'example-hash') RETURNING id`,
+        [character.id, overrides.lang ?? 'ko', overrides.exampleDialogsJson ?? '[]'],
+      );
+      const versionId = inserted.rows[0]?.id;
+      if (versionId === undefined) {
+        throw new Error('corrupted version insert returned no row');
+      }
+      await pool().query('UPDATE chat_sessions SET character_version_id = $2 WHERE id = $1', [record.id, versionId]);
+      return record;
+    }
+
+    // 거부 사유를 검사하려고 프라미스가 던진 값을 그대로 돌려준다. 던지지 않으면 테스트를 실패시킨다
+    async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+      try {
+        await promise;
+      } catch (error: unknown) {
+        return error;
+      }
+      throw new Error('expected the promise to reject');
+    }
+
+    it('대조군: 같은 방법으로 만든 올바른 값의 버전 행은 정상적으로 읽힌다 (픽스처가 유효하다)', async () => {
+      const owner = await newOwner();
+      const record = await pinCorruptedVersion(owner, { lang: 'en', exampleDialogsJson: '["하나"]' });
+
+      const value = await okSource(owner, record.id);
+
+      expect(value.characterVersion.versionNo).toBe(2);
+      expect(value.characterVersion.lang).toBe('en');
+      expect(value.characterVersion.exampleDialogs).toEqual(['하나']);
+    });
+
+    it.each([
+      ['숫자 요소 배열 [1]', '[1]'],
+      ['객체 {}', '{}'],
+      ['문자열 "x"', '"x"'],
+      ['null', 'null'],
+      ['중첩 배열 [["a"]]', '[["a"]]'],
+    ])('example_dialogs가 %s이면 거부한다', async (_label, json) => {
+      const owner = await newOwner();
+      const record = await pinCorruptedVersion(owner, { exampleDialogsJson: json });
+
+      // 일반 오류(DB 오류 등)가 아니라 zod 검증이 거부해야 통과한다. 값 자체를 파싱하므로 이슈 경로는 비어 있거나 배열 인덱스이고, 코드는 invalid_type이다
+      const error = await rejectionOf(sessions.getChatContextSource(owner, record.id));
+      expect(error).toBeInstanceOf(ZodError);
+      expect(error instanceof ZodError && error.issues.map((issue) => issue.code)).toEqual(['invalid_type']);
+    });
+
+    it.each([['xx'], ['KO'], ['']])('lang가 %j이면(ko/en/ja가 아니면) 거부한다', async (lang) => {
+      const owner = await newOwner();
+      const record = await pinCorruptedVersion(owner, { lang });
+
+      // zod enum 검증(invalid_value)이 거부해야 통과한다
+      const error = await rejectionOf(sessions.getChatContextSource(owner, record.id));
+      expect(error).toBeInstanceOf(ZodError);
+      expect(error instanceof ZodError && error.issues.map((issue) => issue.code)).toEqual(['invalid_value']);
+    });
+
+    it('거부한 뒤에도 풀이 정상이다 (읽기 트랜잭션이 정리된다)', async () => {
+      const owner = await newOwner();
+      const corrupted = await pinCorruptedVersion(owner, { lang: 'xx' });
+      const healthy = await mkSession(owner, await mkCharacter(owner, '정상 캐릭터'));
+
+      await expect(sessions.getChatContextSource(owner, corrupted.id)).rejects.toBeInstanceOf(ZodError);
+
+      expect((await sessions.getChatContextSource(owner, healthy.id)).ok).toBe(true);
+      const open = await pool().query<{ count: string }>("SELECT count(*)::text AS count FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      expect(open.rows[0]?.count).toBe('0');
+    });
+  });
+
+  it('RR 스냅샷: 문장 (a)와 (b) 사이에 다른 연결이 커밋한 변경(새 리프, 경로 메시지 수정)은 반환값에 보이지 않는다', async () => {
+    const owner = await newOwner();
+    const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '루트 인사' });
+    const record = await mkSession(owner, character);
+    const root = (await messageRows(record.id))[0]?.id ?? '';
+    const user1 = await insertMessage(pool(), record.id, { parentId: root, role: 'user', content: '사용자 1' });
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, user1]);
+
+    // 풀을 감싸 재귀 CTE 문장 (b)를 보내기 직전에, 풀의 다른 연결로 변경을 커밋한다
+    let interleaved = 0;
+    const realPool = pool();
+    function queryText(first: unknown): string {
+      if (typeof first === 'string') {
+        return first;
+      }
+      if (typeof first === 'object' && first !== null && 'text' in first && typeof first.text === 'string') {
+        return first.text;
+      }
+      return '';
+    }
+    async function commitConcurrentChange(): Promise<void> {
+      const newLeaf = await insertMessage(realPool, record.id, { parentId: user1, role: 'assistant', content: '동시에 추가된 응답' });
+      await realPool.query("UPDATE messages SET content = '동시에 수정됨' WHERE id = $1", [user1]);
+      await realPool.query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, newLeaf]);
+      interleaved += 1;
+    }
+    // 함수 속성은 원래 객체에 묶어서 돌려준다 (프록시를 거쳐도 this가 원본이다)
+    function bound(target: object, value: unknown): unknown {
+      if (typeof value !== 'function') {
+        return value;
+      }
+      return (...args: unknown[]): unknown => Reflect.apply(value, target, args);
+    }
+    function wrapClient(client: pg.PoolClient): pg.PoolClient {
+      return new Proxy(client, {
+        get(target, property) {
+          const value: unknown = Reflect.get(target, property);
+          if (property === 'query') {
+            return async (...args: unknown[]): Promise<unknown> => {
+              if (/with recursive/i.test(queryText(args[0]))) {
+                await commitConcurrentChange();
+              }
+              const run = bound(target, value);
+              if (typeof run !== 'function') {
+                throw new TypeError('client.query is not a function');
+              }
+              return Reflect.apply(run, undefined, args);
+            };
+          }
+          return bound(target, value);
+        },
+      });
+    }
+    const wrappedPool = new Proxy(realPool, {
+      get(target, property) {
+        const value: unknown = Reflect.get(target, property);
+        if (property === 'connect') {
+          return async (): Promise<pg.PoolClient> => wrapClient(await target.connect());
+        }
+        return bound(target, value);
+      },
+    });
+    const racing = createSessionRepository(drizzle({ client: wrappedPool, schema }));
+
+    const result = await racing.getChatContextSource(owner, record.id);
+
+    expect(interleaved).toBe(1);
+    expect(result.ok).toBe(true);
+    const snapshotPath = result.ok ? result.value.activePath : [];
+    // 커밋 전 상태: 리프는 user1이고 내용도 원래 값이다
+    expect(snapshotPath.map((message) => message.id)).toEqual([root, user1]);
+    expect(snapshotPath.map((message) => message.content)).toEqual(['루트 인사', '사용자 1']);
+    // 대조군: 변경은 실제로 커밋됐고, 새 읽기는 커밋 후 상태를 본다
+    const after = await okSource(owner, record.id);
+    expect(after.activePath.map((message) => message.content)).toEqual(['루트 인사', '동시에 수정됨', '동시에 추가된 응답']);
   });
 });

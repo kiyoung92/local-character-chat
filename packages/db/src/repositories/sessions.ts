@@ -3,6 +3,7 @@ import type { SQL } from 'drizzle-orm';
 import { z } from 'zod';
 
 import {
+  CharacterLangSchema,
   err,
   MessageIdSchema,
   MessageRoleSchema,
@@ -88,6 +89,38 @@ export interface SessionMessageRecord {
   readonly editedAt: Date | null;
 }
 
+// 컨텍스트 빌더용: 대화에 고정된 버전의 프롬프트 필드
+export interface ChatContextVersionRecord {
+  readonly id: CharacterVersionId;
+  readonly versionNo: number;
+  readonly lang: CharacterLang;
+  readonly systemPrompt: string;
+  readonly description: string;
+  readonly personality: string;
+  readonly scenario: string;
+  readonly exampleDialogs: readonly string[];
+  readonly postHistoryInstructions: string;
+}
+
+export interface ChatContextPersonaRecord {
+  readonly id: PersonaId;
+  readonly name: string;
+  readonly description: string;
+}
+
+// 컨텍스트 조립 원천. 한 스냅샷(REPEATABLE READ 읽기 전용 트랜잭션)에서 읽는다
+export interface ChatContextSourceRecord {
+  readonly sessionId: SessionId;
+  readonly modelProfileId: ModelProfileId;
+  // 캐릭터의 현재 이름 ({{char}})
+  readonly character: SessionCharacterRefRecord;
+  readonly characterVersion: ChatContextVersionRecord;
+  // 페르소나 없음 또는 삭제된 페르소나 → null
+  readonly persona: ChatContextPersonaRecord | null;
+  // listActivePath와 같은 활성 경로 (루트부터 시간 순, 리프가 없으면 [])
+  readonly activePath: readonly SessionMessageRecord[];
+}
+
 export interface CreateSessionData {
   readonly characterId: CharacterId;
   // 클라이언트가 본 현재 버전 번호. 잠근 뒤의 현재 버전과 다르면 version_conflict
@@ -131,12 +164,15 @@ export interface SessionRepository {
   remove(owner: UserId, id: SessionId): Promise<Result<void, SessionNotFound>>;
   // active_leaf_id에서 루트까지의 경로를 루트부터 시간 순으로 반환한다 (리프가 없으면 [])
   listActivePath(owner: UserId, id: SessionId): Promise<Result<readonly SessionMessageRecord[], SessionNotFound>>;
+  // 컨텍스트 빌더 입력 원천 (고정 버전 내용, 현재 캐릭터 이름, 페르소나, 활성 경로). 쓰기는 하지 않는다
+  getChatContextSource(owner: UserId, id: SessionId): Promise<Result<ChatContextSourceRecord, SessionNotFound>>;
 }
 
 type Executor = Database | Parameters<Parameters<Database['transaction']>[0]>[0];
 
 // jsonb 읽기 규칙: 저장된 값도 경계에서 다시 검증한다
 const AlternateGreetingsSchema = z.array(z.string()).readonly();
+const ExampleDialogsSchema = z.array(z.string()).readonly();
 
 // 원시 SQL(db.execute)은 drizzle 컬럼 매핑을 거치지 않아 timestamptz가 문자열로 온다 (드라이버 설정에 따라 Date일 수도 있다)
 const TimestampSchema = z.union([
@@ -228,6 +264,55 @@ async function requireVisibleRecord(tx: Executor, owner: UserId, id: SessionId):
     throw new Error('session disappeared within the transaction');
   }
   return record;
+}
+
+// 리프에서 parent_id를 따라 루트까지 올라간다. 단계마다 같은 세션인지 확인한다. depth가 큰 것(루트)부터 반환한다.
+// 손상된 데이터의 순환 방지: 단순 경로는 세션의 메시지 수보다 길 수 없으므로 depth를 (메시지 수 - 1)까지로 제한한다.
+// 메시지 수는 MATERIALIZED CTE로 한 번만 센다. CYCLE 절은 행마다 방문 배열을 복사해 O(n²)이라 쓰지 않는다.
+// 순환이 있으면 같은 메시지가 여러 depth로 나오므로, 메시지마다 가장 작은 depth(처음 방문)만 남긴다
+// (CYCLE 절과 같은 결과: 각 메시지를 한 번씩만 돌려준다).
+async function selectActivePath(
+  executor: Executor,
+  sessionId: SessionId,
+  leafId: MessageId,
+): Promise<readonly SessionMessageRecord[]> {
+  const result = await executor.execute(sql`
+    WITH RECURSIVE bound AS MATERIALIZED (
+      SELECT count(*) AS message_count FROM messages WHERE session_id = ${sessionId}
+    ),
+    path AS (
+      SELECT m.id, m.parent_id, m.session_id, m.role, m.content, m.status, m.model_profile_id,
+             m.created_at, m.edited_at, 0 AS depth
+      FROM messages m
+      WHERE m.id = ${leafId} AND m.session_id = ${sessionId}
+      UNION ALL
+      SELECT p.id, p.parent_id, p.session_id, p.role, p.content, p.status, p.model_profile_id,
+             p.created_at, p.edited_at, path.depth + 1
+      FROM path
+      CROSS JOIN bound
+      JOIN messages p ON p.id = path.parent_id AND p.session_id = path.session_id
+      WHERE path.depth + 1 < bound.message_count
+    ),
+    first_visit AS (
+      SELECT DISTINCT ON (id) id, parent_id, role, content, status, model_profile_id, created_at, edited_at, depth
+      FROM path
+      ORDER BY id, depth
+    )
+    SELECT id, parent_id, role, content, status, model_profile_id, created_at, edited_at
+    FROM first_visit
+    ORDER BY depth DESC
+  `);
+  const rows = z.array(ActivePathRowSchema).parse(result.rows);
+  return rows.map((row) => ({
+    id: row.id,
+    parentId: row.parent_id,
+    role: row.role,
+    content: row.content,
+    status: row.status,
+    modelProfileId: row.model_profile_id,
+    createdAt: row.created_at,
+    editedAt: row.edited_at,
+  }));
 }
 
 // greetingIndex 0 = 첫 인사, i ≥ 1 = alternateGreetings[i - 1]. 범위를 넘으면 undefined
@@ -398,37 +483,68 @@ export function createSessionRepository(db: Database): SessionRepository {
       if (session.activeLeafId === null) {
         return ok([]);
       }
-      // (b) 리프에서 parent_id를 따라 루트까지 올라간다. 단계마다 같은 세션인지 확인하고,
-      // 손상된 데이터의 순환은 CYCLE 절로 끊는다. depth가 큰 것(루트)부터 반환한다.
-      const result = await db.execute(sql`
-        WITH RECURSIVE path AS (
-          SELECT m.id, m.parent_id, m.session_id, m.role, m.content, m.status, m.model_profile_id,
-                 m.created_at, m.edited_at, 0 AS depth
-          FROM messages m
-          WHERE m.id = ${session.activeLeafId} AND m.session_id = ${id}
-          UNION ALL
-          SELECT p.id, p.parent_id, p.session_id, p.role, p.content, p.status, p.model_profile_id,
-                 p.created_at, p.edited_at, path.depth + 1
-          FROM messages p
-          JOIN path ON p.id = path.parent_id AND p.session_id = path.session_id
-        ) CYCLE id SET is_cycle USING visited
-        SELECT id, parent_id, role, content, status, model_profile_id, created_at, edited_at
-        FROM path
-        WHERE NOT is_cycle
-        ORDER BY depth DESC
-      `);
-      const rows = z.array(ActivePathRowSchema).parse(result.rows);
-      return ok(
-        rows.map((row) => ({
-          id: row.id,
-          parentId: row.parent_id,
-          role: row.role,
-          content: row.content,
-          status: row.status,
-          modelProfileId: row.model_profile_id,
-          createdAt: row.created_at,
-          editedAt: row.edited_at,
-        })),
+      // (b) 리프에서 루트까지의 경로
+      return ok(await selectActivePath(db, id, session.activeLeafId));
+    },
+
+    async getChatContextSource(owner, id) {
+      // 세션/캐릭터/버전/페르소나와 활성 경로를 한 스냅샷에서 읽는다 (문장 사이에 커밋된 변경이 섞이지 않는다).
+      // 읽기 전용이라 잠금을 잡지 않는다.
+      return db.transaction(
+        async (tx): Promise<Result<ChatContextSourceRecord, SessionNotFound>> => {
+          // (a) 보이는 대화 + 현재 캐릭터 이름 + 고정 버전 내용 + 삭제되지 않은 페르소나
+          const [row] = await tx
+            .select({
+              sessionId: chatSessions.id,
+              modelProfileId: chatSessions.modelProfileId,
+              activeLeafId: chatSessions.activeLeafId,
+              character: { id: characters.id, name: characters.name },
+              characterVersion: {
+                id: characterVersions.id,
+                versionNo: characterVersions.versionNo,
+                lang: characterVersions.lang,
+                systemPrompt: characterVersions.systemPrompt,
+                description: characterVersions.description,
+                personality: characterVersions.personality,
+                scenario: characterVersions.scenario,
+                exampleDialogs: characterVersions.exampleDialogs,
+                postHistoryInstructions: characterVersions.postHistoryInstructions,
+              },
+              persona: { id: personas.id, name: personas.name, description: personas.description },
+            })
+            .from(chatSessions)
+            .innerJoin(characters, activeCharacterJoin)
+            .innerJoin(characterVersions, pinnedVersionJoin)
+            .leftJoin(personas, activePersonaJoin)
+            .where(visibleSession(owner, id));
+          if (row === undefined) {
+            return err({ kind: 'not_found' });
+          }
+          // (b) 같은 스냅샷에서 활성 경로
+          const activePath = row.activeLeafId === null ? [] : await selectActivePath(tx, id, row.activeLeafId);
+          const version = row.characterVersion;
+          return ok({
+            sessionId: row.sessionId,
+            modelProfileId: row.modelProfileId,
+            character: row.character,
+            characterVersion: {
+              id: version.id,
+              versionNo: version.versionNo,
+              // DB CHECK가 없는 text 열이라 (ADR-027) 템플릿 조회 전에 경계에서 다시 검증한다
+              lang: CharacterLangSchema.parse(version.lang),
+              systemPrompt: version.systemPrompt,
+              description: version.description,
+              personality: version.personality,
+              scenario: version.scenario,
+              // jsonb 읽기 규칙: 저장된 값도 다시 검증한다
+              exampleDialogs: ExampleDialogsSchema.parse(version.exampleDialogs),
+              postHistoryInstructions: version.postHistoryInstructions,
+            },
+            persona: row.persona,
+            activePath,
+          });
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
       );
     },
   };

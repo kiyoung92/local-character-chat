@@ -1,8 +1,8 @@
 # 프로젝트 컨텍스트
 
-최종 수정: 2026-11-29
+최종 수정: 2026-11-30
 
-> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1은 I1(웹 UI 기반)·I2(변경 요청 가드 + 페르소나)·I3(캐릭터 CRUD)가 병합되었고 I4(세션·모델 선택)는 검증 완료·PR 게시 대기다. 채팅, 기억, 이벤트 소비 등 나머지는 아직 설계 단계다.
+> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1은 I1(웹 UI 기반)·I2(변경 요청 가드 + 페르소나)·I3(캐릭터 CRUD)가 병합되었고 I4(세션·모델 선택)도 병합되었고(이슈 #9 / PR #10) I5(컨텍스트 빌더)는 검증 완료·PR 게시 대기다. 채팅, 기억, 이벤트 소비 등 나머지는 아직 설계 단계다.
 
 ## 새 세션 시작 가이드
 
@@ -25,7 +25,8 @@
    - [요구사항](REQUIREMENTS.md)
 
 활성 기능 기록:
-- [M1 세션·모델 선택](features/2026-11-29-m1-sessions-models.md) (I4, 검증 완료·PR 게시 대기)
+- [M1 컨텍스트 빌더](features/2026-11-30-m1-context-builder.md) (I5, 검증 완료·PR 게시 대기)
+- [M1 세션·모델 선택](features/2026-11-29-m1-sessions-models.md) (I4, 병합됨)
 - [M1 캐릭터 CRUD + 버전 발행 + 편집기](features/2026-11-29-m1-character-crud.md) (I3, 병합됨)
 - [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md) (I2, 병합됨), [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md) (I1, 병합됨)
 - [M0 기반](features/2026-11-29-m0-foundation.md) (완료)
@@ -138,12 +139,12 @@ local-character-chat/
 
 | 위치 (패키지) | 역할 |
 |---|---|
-| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, `/api/personas`(I2), `/api/characters`(I3, `src/characters`, `src/tokenizer`), `/api/sessions`(I4, `src/sessions`), `/api/models`(I4, `src/models`), 공유 `OllamaModule`(`src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`, health와 models가 같은 인스턴스 사용), 4 MiB 본문 한도(`createApiFastifyAdapter`), 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
+| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, `/api/personas`(I2), `/api/characters`(I3, `src/characters`, `src/tokenizer`), `/api/sessions`(I4, `src/sessions`), `/api/models`(I4, `src/models`), 컨텍스트 빌더(I5, `src/chat-context`: 순수 함수 `buildChatContext`와 플랫폼 템플릿, HTTP 노출 없음, [ADR-034](DECISIONS.md)), 공유 `OllamaModule`(`src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`, health와 models가 같은 인스턴스 사용), 4 MiB 본문 한도(`createApiFastifyAdapter`), 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
 | `apps/worker` (`@lcc/worker`) | NestJS standalone context. 부팅 연결 점검, 하트비트, 시그널 종료. CLI: `create-topics`, `image-test`. consumer/OutboxRelay는 M3 |
 | `apps/web` (`@lcc/web`) | React + Vite. `src/app`(앱 셸), `src/routes`(코드 기반 라우트 트리, `id-params.ts`의 UUID 검증 파라미터), `src/router.ts`(`createAppRouter`), `src/components/ui`(shadcn 방식 `button`, `card`, 네이티브 `<select>` 래퍼 `select`)와 `src/components`(`EmptyState`, `ConfirmDialog` 등. `PlaceholderPage`는 I4에서 삭제됨), `src/lib`(`cn`), `src/features`(`home`(캐릭터 그리드), `characters`(편집기·상세·삭제, M1 I3), `sessions`(새 대화 대화상자 `NewSessionDialog`, 목록 `SessionList`, 대화 화면 `SessionPage`, M1 I4), `settings`(페르소나), `not-found`, `status`), 테마(`src/theme`), API 클라이언트(`src/api`), 스타일(`src/styles.css`: Tailwind 토큰) |
 | `packages/shared` (`@lcc/shared`) | 순수 zod: 브랜드 ID, enum 배열, `Result`, 이벤트 envelope, health/ApiError DTO, 설정, models/topics yaml 스키마, 캐릭터·세션(`sessions.ts`)·`/api/models`(`models.ts`) 계약, 매크로 치환 `substituteMacros`/`macroUserName`(`macros.ts`, 웹과 이후 I5가 공유) |
 | `packages/core` (`@lcc/core`) | 포트(인터페이스) 18개. 구현 없음. `@lcc/shared`만 의존 |
-| `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI, 저장소(`src/repositories`: 페르소나, 캐릭터, 세션(`sessions.ts`, M1 I4), `prompt-hash`) |
+| `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI, 저장소(`src/repositories`: 페르소나, 캐릭터, 세션(`sessions.ts`, M1 I4, I5의 `getChatContextSource` 포함), `prompt-hash`) |
 | `packages/adapters` (`@lcc/adapters`) | env 스키마·`.env` 로더·YAML 로더, Ollama HTTP 클라이언트, Kafka 팩토리·`ensureTopics`, root logger, `withTimeout`, **토크나이저**(`src/tokenizer/*`: 매니페스트, HF 토큰 카운터, 휴리스틱, 추정기, 다운로더)와 CLI `src/cli/fetch-tokenizers.ts` (M1 I3) |
 | `packages/testing` (`@lcc/testing`) | `FakeLlmProvider`, `OllamaStub`, 컨테이너 헬퍼(`containers.ts`), 프로세스 헬퍼 |
 | `config/` | `models.yaml`(모델 레지스트리), `topics.yaml`(7개 토픽 정의, 확장 시 28개) |
@@ -226,6 +227,8 @@ local-character-chat/
 | DLQ | Dead Letter Queue |
 | 로어북 | 키워드/의미 유사도로 트리거되는 세계관 항목 |
 | Card V2/V3 | 캐릭터 카드 교환 포맷 |
-| 슬롯 ① | 프롬프트 블록 ①(플랫폼 규칙 + 캐릭터 정의). I3의 토큰 추정은 시스템 프롬프트·설명·성격·시나리오·예시 대화만 센다 |
+| 슬롯 ① | 프롬프트 블록 ①(플랫폼 규칙 + 캐릭터 정의). 캐릭터 편집기의 토큰 추정은 작성자 필드(시스템 프롬프트·설명·성격·시나리오·예시 대화)만 센다 (I5 Q6 = B, 영구) |
+| 슬롯 ②④⑥⑦ | I5 컨텍스트 빌더의 나머지 블록: ② 페르소나, ④ 기록, ⑥ 플랫폼 후행 지시 + 캐릭터의 post-history, ⑦ 최신 사용자 메시지 ([LLM·모델](design/LLM_AND_MODELS.md#구현-현황-m1-i5-as-built)) |
+| `context_overflow` | 고정 슬롯(①②⑥⑦)만으로 `num_ctx - 출력 예약`을 넘을 때 빌더가 돌려주는 오류 (LLM 호출 없음) |
 | 브랜드 ID | `z.uuid().brand<...>()`로 만든 타입 구분 ID (`SessionId`, `MessageId` 등) |
 | 포트 | `@lcc/core`의 인터페이스. 구현은 `@lcc/adapters` 또는 `@lcc/testing`(Fake) |

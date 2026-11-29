@@ -1,6 +1,6 @@
 # 데이터 모델
 
-최종 수정: 2026-11-29
+최종 수정: 2026-11-30
 
 > **M1 I2 갱신**: 마이그레이션이 4개(`0000`~`0003`)가 되었다. `0003_personas_soft_delete`가 `personas.deleted_at`, 부분 인덱스, CHECK를 추가했다 (아래 `### 페르소나 soft delete (M1 I2)`). 아래 M0 서술의 "마이그레이션 3개"는 M0 시점 기준이다.
 >
@@ -199,9 +199,23 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - `limit` 1~200 (기본 200). `characterId` 필터는 선택이며 캐릭터별 부분 인덱스는 없다 (목록이 커지면 후속 검토).
 - 미리보기: 상관 서브쿼리 `(select left(content, 200) from messages where id = chat_sessions.active_leaf_id and session_id = chat_sessions.id)`. 리프가 다른 세션의 메시지면 무시한다. 원문이며 치환하지 않는다.
 
-**활성 경로 (`listActivePath`)**: (a) 보이는 대화의 `active_leaf_id`를 읽는다 (없으면 `[]`). (b) `WITH RECURSIVE path AS (리프에서 parent_id를 따라 올라감, 단계마다 session_id 일치) CYCLE id SET is_cycle USING visited`로 루트까지 올라가 `depth DESC`(루트부터)로 반환한다. 손상된 순환은 `CYCLE`로 끊고 `NOT is_cycle`만 남긴다. 원시 SQL(`db.execute`) 결과는 timestamptz가 문자열일 수 있어 행을 zod로 검증하며 변환한다.
+**활성 경로 (`listActivePath`)**: (a) 보이는 대화의 `active_leaf_id`를 읽는다 (없으면 `[]`). (b) 비공개 함수 `selectActivePath(executor, sessionId, leafId)`(I5에서 `getChatContextSource`와 공유하도록 추출)가 재귀 CTE로 리프에서 `parent_id`를 따라 루트까지 올라가 `depth DESC`(루트부터)로 반환한다. 원시 SQL(`db.execute`) 결과는 timestamptz가 문자열일 수 있어 행을 zod로 검증하며 변환한다.
+
+- ~~`CYCLE id SET is_cycle USING visited` 절로 손상된 순환을 끊고 `NOT is_cycle`만 남긴다~~ 대체됨 (2026-11-30, I5 DB 리뷰 DB-1 MEDIUM): `CYCLE ... USING visited`는 모든 재귀 행에 조상 ID 배열을 저장하고 결과를 `ORDER BY depth DESC`를 위해 물질화하므로 시간·메모리가 O(n²)다 (로컬 PG 16, 내용 200자 사슬: 2,000개 약 223 ms / 약 77 MB 임시, 10,000개 약 5.6~9.8 s / 임시 약 1.9 GB).
+- 현재: `bound AS MATERIALIZED (SELECT count(*) FROM messages WHERE session_id = ?)`로 세션의 메시지 수를 한 번만 세고, 재귀 항에 `WHERE path.depth + 1 < bound.message_count`를 둔다 (단순 경로는 세션의 메시지 수보다 길 수 없으므로 항상 끝난다). 손상된 순환이 있으면 같은 메시지가 여러 depth로 나오므로 `first_visit`(`DISTINCT ON (id) ... ORDER BY id, depth`)로 메시지마다 가장 작은 depth만 남긴 뒤 `ORDER BY depth DESC`로 정렬한다 (`CYCLE`과 같은 결과: 각 메시지를 한 번씩). 측정: 2,000개 사슬 229 ms → 8.6 ms, 10,000개 사슬 5,602 ms / 임시 약 1.9 GB → 62 ms / 임시 약 20 MB, 결과 md5 동일, 손상된 순환은 같은 5행. 기존 순환 테스트는 그대로 통과한다 (제목만 "CYCLE 절" 표현을 바꿈).
 
 **알려진 한계·선택적 제약 (후속, [프로젝트 현황](PROJECT_STATUS.md#i4-후속-작업-i4-리뷰qa에서-도출))**: `greeting_index >= 0` CHECK 없음(API에서만 0~20 검증), `chat_sessions.active_leaf_id`가 같은 세션의 메시지인지 DB가 보장하지 않음(복합 FK `(id, active_leaf_id)` → `messages(session_id, id)` 검토), 캐릭터별 목록용 부분 인덱스 없음. 메시지 경로는 I6 페이지네이션 전까지 상한이 없다.
+
+### 채팅 컨텍스트 읽기 (M1 I5)
+
+마이그레이션·인덱스·잠금이 없는 **읽기 전용** 경로다. 저장소: `packages/db/src/repositories/sessions.ts`의 `getChatContextSource(owner, id): Promise<Result<ChatContextSourceRecord, SessionNotFound>>` ([ADR-034](DECISIONS.md)). 소비자는 I6이며, I5의 순수 함수 `buildChatContext`는 DB에 접근하지 않는다.
+
+- **트랜잭션**: `db.transaction(fn, { isolationLevel: 'repeatable read', accessMode: 'read only' })`. 두 문장(세션 행 + 활성 경로)이 같은 스냅샷을 보고 읽기 전용이라 잠금이 없다. 통합 테스트가 실제 `BEGIN`에 `read only`와 `repeatable read`가 들어가는지(대조군 포함), 읽기 전용 트랜잭션이 쓰기를 거부하는지, 행의 `xmin`이 변하지 않는지, 두 문장 사이에 다른 연결이 커밋해도 활성 경로가 처음 스냅샷과 같은지(풀 프록시로 끼워 넣기)를 확인한다.
+- **(a) 한 문장**: `chat_sessions` INNER JOIN `characters`(`activeCharacterJoin`) INNER JOIN `character_versions`(`pinnedVersionJoin`) LEFT JOIN `personas`(`activePersonaJoin`) WHERE `visibleSession(owner, id)`. 반환: 세션 ID, `modelProfileId`, `activeLeafId`, 캐릭터 `{ id, name }`(**현재** 이름, D7), **고정된** 버전 `{ id, versionNo, lang, systemPrompt, description, personality, scenario, exampleDialogs, postHistoryInstructions }`(이후 새 버전이 발행되어도 고정 버전 내용), 페르소나 `{ id, name, description }` 또는 `null`(없음·삭제됨). 보이지 않는 대화(삭제된 세션, 삭제된 캐릭터, 다른 소유자, 없는 ID)는 `not_found`.
+- **읽기 시 검증**: `character_versions.lang`은 DB CHECK가 없는 text 열이므로([ADR-027](DECISIONS.md)) `CharacterLangSchema.parse`로, `example_dialogs`(jsonb)는 `z.array(z.string()).readonly()`로 다시 검증한다. 값이 잘못되면 `ZodError`를 던진다 (`not_found`가 아님). 통합 테스트: 손상된 `example_dialogs` 5종과 `lang` 3종은 새 버전 행을 넣고 세션을 가리키게 한 뒤 거부를 확인하고, 유효한 대조군과 풀 정리를 확인한다.
+- **(b) 활성 경로**: `active_leaf_id`가 있으면 위 `selectActivePath`로 같은 스냅샷에서 읽는다. 결과는 `listActivePath`와 같다. **상한이 없다** (경로 전체).
+- **비용**: 측정(로컬 PG, 통합 테스트): 10,000개 사슬에서 `listActivePath`와 `getChatContextSource` 모두 3000 ms 미만 단언 통과. 알려진 한계: 재귀 항이 전체 행(내용 포함)을 들고 다니고 `count(*)`가 세션의 모든 메시지를 훑는다 (DB 재검토 LOW). 최신순 키셋·제한 읽기와 ID만 재귀하는 방식은 M2/M4 후속이다 ([프로젝트 현황](PROJECT_STATUS.md#i5-후속-작업-i5-리뷰에서-도출)).
+- **주의(I6)**: 읽은 활성 경로는 스냅샷이므로 호출 시점과 추가 시점 사이에 낡을 수 있다. I6은 새 메시지를 붙이는 시점에 리프를 다시 검증해야 한다.
 
 ### 로컬 DB 리셋 (M0 보강 이후 1회 필요)
 
@@ -229,4 +243,4 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 | 2026-11-29 | `packages/db/migrations/0002_character_versions_guard.sql` | 커스텀: `character_versions` BEFORE UPDATE OR DELETE 가드 트리거(`public.character_versions_guard()`). UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부, 캐릭터 삭제 cascade는 허용 | 가능 (`DROP TRIGGER`/`DROP FUNCTION`을 전방 마이그레이션으로 실행. Drizzle down은 없음) |
 | 2026-11-29 | `packages/db/migrations/0003_personas_soft_delete.sql` | `personas.deleted_at` 컬럼, 부분 인덱스 `personas_owner_created_idx (owner_id, created_at, id) WHERE deleted_at IS NULL`, CHECK `personas_deleted_not_default_check`. `personas_owner_default_uq`는 유지. drizzle-kit 생성 (직접 수정 없음) | 부분 가능 (수동 롤백 가능하나 soft delete된 페르소나가 비기본으로 되살아남. Drizzle down은 없음, 위 롤백 메모 참고) |
 
-M1 I3(캐릭터 CRUD)와 M1 I4(세션·모델)는 마이그레이션을 추가하지 않았다 (위 `### 캐릭터 버전 발행 (M1 I3)`, `### 세션 생성·조회 (M1 I4)`).
+M1 I3(캐릭터 CRUD), M1 I4(세션·모델), M1 I5(컨텍스트 빌더)는 마이그레이션을 추가하지 않았다 (위 `### 캐릭터 버전 발행 (M1 I3)`, `### 세션 생성·조회 (M1 I4)`, `### 채팅 컨텍스트 읽기 (M1 I5)`).

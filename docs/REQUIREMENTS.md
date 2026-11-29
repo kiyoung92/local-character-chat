@@ -1,6 +1,6 @@
 # 요구사항
 
-최종 수정: 2026-11-29
+최종 수정: 2026-11-30
 
 ## 문제 정의
 
@@ -42,7 +42,8 @@
 | M1 PR1 (I1) 웹 UI 기반 (Tailwind v4, shadcn 방식 컴포넌트, TanStack Router, 홈·플레이스홀더·404) | 완료 (병합됨, 이슈 #3 / PR #4) | [기록](features/2026-11-29-m1-web-ui-foundation.md) |
 | M1 PR2 (I2) 변경 요청 가드 + 페르소나 CRUD (CSRF 방어, `/api/personas`, `/settings` 페르소나 UI, soft delete) | 완료 (병합됨, 이슈 #5 / PR #6) | [기록](features/2026-11-29-m1-mutation-guard-personas.md) |
 | M1 PR3 (I3) 캐릭터 CRUD + 버전 발행 + 편집기 (`/api/characters`, 토큰 추정, 홈 그리드, 편집·상세·삭제 UI) | 완료 (병합됨, 이슈 #7 / PR #8) | [기록](features/2026-11-29-m1-character-crud.md) |
-| M1 PR4 (I4) 세션·모델 선택 (`/api/sessions`, `/api/models`, 새 대화 대화상자, 대화 화면, 홈 "최근 대화") | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-29-m1-sessions-models.md) |
+| M1 PR4 (I4) 세션·모델 선택 (`/api/sessions`, `/api/models`, 새 대화 대화상자, 대화 화면, 홈 "최근 대화") | 완료 (병합됨, 이슈 #9 / PR #10) | [기록](features/2026-11-29-m1-sessions-models.md) |
+| M1 PR5 (I5) 컨텍스트 빌더 (`apps/api/src/chat-context`, 플랫폼 템플릿 ko/en/ja, 예산·제외, `getChatContextSource` 읽기 경로, 활성 경로 CTE 개선) | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-30-m1-context-builder.md) |
 | M2 분기 (재생성·수정·분기 전환) | 계획 | [데이터 모델](DATA_MODEL.md) |
 | M3 이벤트 (outbox, Kafka, retry/DLQ, TraceWriter, 디버그 패널) | 계획 | [이벤트](design/EVENT_ARCHITECTURE.md) |
 | M4 기억 (청크, 계층 요약, 사실 추출, 하이브리드 검색, GPU 스케줄러) | 계획 | [기억 시스템](design/MEMORY_SYSTEM.md) |
@@ -81,7 +82,7 @@
 | D10 | 모델 선택 | 세션 생성 시 선택 + 채팅 헤더에서 변경(다음 턴부터 적용). 전역 기본 모델 UI 없음. **I4 구현**: 새 대화 대화상자(기본은 `defaults.chat`, "(기본)" 표시, 알려진 미설치 모델은 "(미설치)"로 비활성화)와 대화 화면 헤더의 모델 선택(변경 즉시 저장, "다음 응답부터 <모델>을 사용합니다" 안내, 실패 시 되돌림). 서버는 레지스트리의 chat 프로필·`chat` 용도만 검증하고 설치 여부는 보지 않으며 Ollama가 꺼져 있어도 생성·변경이 가능하다 ([ADR-033](DECISIONS.md)) |
 | D11 | 삭제 | 확인 대화상자(이름·영향받는 세션 수 표시). 소프트 삭제, 즉시 숨김, 복원 없음. 캐릭터 삭제 시 세션도 숨김. 페르소나 삭제 허용(세션은 페르소나 없음 상태). **I2 확정**: 페르소나 삭제도 soft delete(`deleted_at`, 즉시 숨김, 복원 없음, 물리 삭제는 M7 Purger)이며, 삭제 시 이 페르소나를 쓰던 세션(삭제된 세션 포함)의 `persona_id`를 같은 트랜잭션에서 비운다 ([ADR-026](DECISIONS.md)). 삭제된 페르소나는 목록에서 빠지고 수정·삭제 요청은 404. **I4 구현**: 대화 삭제는 대화 화면 헤더에서만 하며(확인 대화상자, 삭제 후 홈으로 이동) soft delete다. 삭제된 캐릭터의 대화는 목록·조회에서 숨겨진다 ([ADR-028](DECISIONS.md), [ADR-031](DECISIONS.md)) |
 | D12 | 세션 제목 | 편집 가능. 비어 있으면 "<캐릭터 이름> · <생성 일시>". 목록에 마지막 메시지 미리보기. **I4 구현**: 서버는 제목(0~80자, trim, 빈 문자열이면 기본 제목)을 원문으로 저장하고 기본 제목은 클라이언트가 만든다("<캐릭터 이름> · <`Intl` ko-KR `dateStyle: medium`·`timeStyle: short`>"). 대화 화면 헤더에서 인라인 편집(Enter/저장, Esc/취소). 목록 미리보기는 서버가 원문 200자로 자르고 웹이 매크로를 치환한 뒤 120자로 줄인다 |
-| D13 | 컨텍스트 초과 | 가장 오래된 턴 제외 + "오래된 대화 일부가 문맥에서 제외되었습니다" 안내 (M4까지 예외, [ADR-022](DECISIONS.md)) |
-| D14 | 캐릭터 정의 3000 토큰 초과 | 경고 + 추정치 표시, 저장은 허용. **I3 확정 (Q6b)**: 추정은 서버의 실제 토크나이저(`@huggingface/tokenizers`, 기본 chat 프로필 `Qwen/Qwen3-8B`)가 계산하며, 파일이 없으면 "(대략적인 추정)"으로 표시되는 휴리스틱으로 대체한다. 세는 대상은 슬롯 ①(시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화)이며 플랫폼 규칙·채팅 템플릿은 I5 전까지 제외한다 ([ADR-029](DECISIONS.md)) |
-| D15 | 플랫폼 규칙 | 언어별 최소·중립 롤플레이 템플릿을 저장소에 커밋. 덮어쓰기 UI 없음 |
+| D13 | 컨텍스트 초과 | 가장 오래된 턴 제외 + "오래된 대화 일부가 문맥에서 제외되었습니다" 안내 (M4까지 예외, [ADR-022](DECISIONS.md)) **I5 구현**: 빌더가 가장 오래된 메시지부터 개별로 제외하고(연속된 최신 구간, 첫 인사도 일반 기록처럼 제외 가능) `truncated`/`excludedCount`/`firstIncludedMessageId`를 반환한다. 고정 슬롯만으로 예산이 넘치면 LLM을 호출하지 않고 `context_overflow` 오류를 낸다. **Q7**: 안내는 I6에서 SSE `meta`로 한 번 전달하는 일시 안내다 (저장하지 않음) ([ADR-034](DECISIONS.md)) |
+| D14 | 캐릭터 정의 3000 토큰 초과 | 경고 + 추정치 표시, 저장은 허용. **I3 확정 (Q6b)**: 추정은 서버의 실제 토크나이저(`@huggingface/tokenizers`, 기본 chat 프로필 `Qwen/Qwen3-8B`)가 계산하며, 파일이 없으면 "(대략적인 추정)"으로 표시되는 휴리스틱으로 대체한다. 세는 대상은 작성자 필드(시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화)뿐이다. ~~플랫폼 규칙·채팅 템플릿은 I5 전까지 제외한다~~ 대체됨 (2026-11-30): **I5 Q6 = B** — 편집기 추정은 영구히 작성자 필드만 센다. 플랫폼 템플릿·채팅 템플릿 오버헤드는 컨텍스트 빌더가 모델 컨텍스트 예산용으로 센다 ([ADR-029](DECISIONS.md), [ADR-034](DECISIONS.md)) |
+| D15 | 플랫폼 규칙 | 언어별 최소·중립 롤플레이 템플릿을 저장소에 커밋. 덮어쓰기 UI 없음 **I5 구현**: `apps/api/src/chat-context/platform-templates.ts`에 ko/en/ja `preamble`(블록 ① 앞), `personaIntro`(블록 ②), `postHistory`(블록 ⑥)를 커밋했다. 안전 정책은 담지 않으며 문구는 소유자가 PR에서 검토한다 (Q5). 전문은 [LLM·모델](design/LLM_AND_MODELS.md#플랫폼-템플릿-i5-d15) |
 | D16 | 홈 | 캐릭터 그리드 + "최근 대화" 목록. **I4 구현**: "최근 대화"는 모든 캐릭터의 최근 20개(`GET /api/sessions?limit=20`)이고 캐릭터 상세에는 그 캐릭터의 모든 대화 목록이 있다 |
