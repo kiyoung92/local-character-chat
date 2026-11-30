@@ -1,11 +1,13 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, integer, pgTable, smallint, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, foreignKey, index, integer, pgTable, primaryKey, smallint, text, unique, uuid } from 'drizzle-orm/pg-core';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 
-import { MESSAGE_ROLES, MESSAGE_STATUSES, newMessageId, RERANK_MODES } from '@lcc/shared';
+import { FINISH_REASONS, GENERATION_ERROR_CODES, MESSAGE_ROLES, MESSAGE_STATUSES, newMessageId, RERANK_MODES } from '@lcc/shared';
 import type {
   CharacterId,
   CharacterVersionId,
+  FinishReason,
+  GenerationErrorCode,
   MessageId,
   MessageRole,
   MessageStatus,
@@ -16,7 +18,7 @@ import type {
   UserId,
 } from '@lcc/shared';
 
-import { createdAt, enumCheck, nullableTimestamp } from './_helpers.js';
+import { createdAt, enumCheck, nullableTimestamp, sha256Check } from './_helpers.js';
 import { characters, characterVersions } from './characters.js';
 import { personas, users } from './users.js';
 
@@ -92,7 +94,9 @@ export const messages = pgTable(
     modelProfileId: text('model_profile_id').$type<ModelProfileId>(),
     promptTokens: integer('prompt_tokens'),
     completionTokens: integer('completion_tokens'),
-    finishReason: text('finish_reason'),
+    finishReason: text('finish_reason').$type<FinishReason>(),
+    // 실패(failed) 메시지의 실패 코드 (GENERATION_ERROR_CODES). 다른 상태에서는 NULL
+    errorCode: text('error_code').$type<GenerationErrorCode>(),
     // -1(싫어요) | 1(좋아요) | NULL
     feedback: smallint('feedback'),
     createdAt: createdAt(),
@@ -111,5 +115,45 @@ export const messages = pgTable(
       foreignColumns: [t.sessionId, t.id],
     }).onDelete('cascade'),
     index('messages_parent_id_idx').on(t.parentId),
+    // 종료 사유는 완료(complete) 응답에만 있다 (읽는 쪽이 zod로 엄격하게 검증하므로 DB도 같은 값만 허용한다)
+    enumCheck('messages_finish_reason_check', t.finishReason, FINISH_REASONS),
+    check('messages_finish_reason_status_check', sql`${t.finishReason} IS NULL OR ${t.status} = 'complete'`),
+    enumCheck('messages_error_code_check', t.errorCode, GENERATION_ERROR_CODES),
+    check('messages_error_code_status_check', sql`${t.errorCode} IS NULL OR ${t.status} = 'failed'`),
+    // 부팅 정리(남은 streaming 행 → failed)용 부분 인덱스
+    index('messages_streaming_idx')
+      .on(t.id)
+      .where(sql`${t.status} = 'streaming'`),
+  ],
+);
+
+// 메시지 전송 멱등 키 (POST /api/sessions/:id/messages의 Idempotency-Key). owner 단위로 유일하다.
+// 같은 키 + 같은 대화 + 같은 요청 해시면 저장된 ID로 200 재응답, 그 외에는 422.
+// 메시지 FK는 두지 않는다: 같은 트랜잭션에서 메시지보다 먼저 넣고(키 선점), ID는 생성 시점에 함께 정해진다.
+// TTL 정리는 아직 없다 (대화/사용자 물리 삭제 시 cascade).
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' })
+      .$type<UserId>(),
+    key: text('key').notNull(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => chatSessions.id, { onDelete: 'cascade' })
+      .$type<SessionId>(),
+    // sha256(요청 지문) 소문자 hex
+    requestHash: text('request_hash').notNull(),
+    userMessageId: uuid('user_message_id').notNull().$type<MessageId>(),
+    assistantMessageId: uuid('assistant_message_id').notNull().$type<MessageId>(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // (owner_id, key) 유일성. 앞 열 owner_id가 users FK cascade 검사도 덮는다
+    primaryKey({ name: 'idempotency_keys_pk', columns: [t.ownerId, t.key] }),
+    check('idempotency_keys_key_check', sql`char_length(${t.key}) BETWEEN 8 AND 128`),
+    sha256Check('idempotency_keys_request_hash_check', t.requestHash),
+    index('idempotency_keys_session_id_idx').on(t.sessionId),
   ],
 );

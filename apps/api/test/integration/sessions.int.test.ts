@@ -246,13 +246,13 @@ describe('종단 간 흐름: 생성 -> 조회 -> 목록 -> 메시지 -> 수정 -
     expect((await sessionRow(created.id)).active_leaf_id).toBe(messages[0]?.id);
   });
 
-  it('빈 첫 인사 캐릭터는 메시지가 없고 GET messages는 { items: [] }, 목록 미리보기는 null이다 (AC3)', async () => {
+  it('빈 첫 인사 캐릭터는 메시지가 없고 GET messages는 { items: [], nextBefore: null }, 목록 미리보기는 null이다 (AC3)', async () => {
     const character = await createCharacter('빈 인사', { greeting: '', alternateGreetings: [] });
 
     const created = await createSession(character);
 
     const messages = await call('GET', `/api/sessions/${created.id}/messages`);
-    expect(json(messages)).toEqual({ items: [] });
+    expect(json(messages)).toEqual({ items: [], nextBefore: null });
     expect((await listSessions())[0]?.lastMessagePreview).toBeNull();
     expect(await count('messages')).toBe(0);
   });
@@ -341,15 +341,45 @@ describe('오류 응답 (AC4~AC6)', () => {
     expect(await count('chat_sessions', "title <> ''")).toBe(0);
   });
 
-  it('GET :id/messages?before= 는 400(I6 예약)이고 잘못된 id/limit 쿼리도 400이다', async () => {
+  it('GET :id/messages?before=는 활성 경로 위의 메시지만 받는다: 대화 ID(경로 밖)는 400 path before, 잘못된 id/limit 쿼리도 400이다 (I6 AC18)', async () => {
     const character = await createCharacter();
     const created = await createSession(character);
 
-    expect((await call('GET', `/api/sessions/${created.id}/messages?before=${created.id}`)).status).toBe(400);
+    const offPath = await call('GET', `/api/sessions/${created.id}/messages?before=${created.id}`);
+    expect(offPath.status).toBe(400);
+    expect(errorOf(offPath).details).toEqual([{ path: 'before', message: '이 대화의 메시지 목록에 없는 메시지입니다.' }]);
     expect((await call('GET', '/api/sessions/not-a-uuid')).status).toBe(400);
     for (const limit of ['0', '201', 'abc', '1e1', '%205', '1&limit=2']) {
       expect((await call('GET', `/api/sessions?limit=${limit}`)).status, limit).toBe(400);
+      expect((await call('GET', `/api/sessions/${created.id}/messages?limit=${limit}`)).status, limit).toBe(400);
     }
+  });
+
+  it('GET :id/messages 페이지: limit와 before 커서로 활성 경로 전체를 빠짐없이 읽는다 (nextBefore 체인, 루트에서 null)', async () => {
+    const character = await createCharacter('페이지 캐릭터', { greeting: '', alternateGreetings: [] });
+    const created = await createSession(character);
+    let parent: string | null = null;
+    for (let index = 1; index <= 7; index += 1) {
+      const inserted: { rows: { id: string }[] } = await seedClient.pool.query(
+        "INSERT INTO messages (id, session_id, parent_id, role, status, content) VALUES (gen_random_uuid(), $1, $2, $3, 'complete', $4) RETURNING id",
+        [created.id, parent, index % 2 === 1 ? 'user' : 'assistant', `메시지 ${String(index)}`],
+      );
+      parent = inserted.rows[0]?.id ?? null;
+    }
+    await seedClient.pool.query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [created.id, parent]);
+
+    const collected: string[][] = [];
+    let url = `/api/sessions/${created.id}/messages?limit=3`;
+    for (let guard = 0; guard < 5; guard += 1) {
+      const body = SessionMessageListResponseSchema.parse(json(await call('GET', url)));
+      collected.unshift(body.items.map((message) => message.content));
+      if (body.nextBefore === null) {
+        break;
+      }
+      url = `/api/sessions/${created.id}/messages?limit=3&before=${body.nextBefore}`;
+    }
+
+    expect(collected).toEqual([['메시지 1'], ['메시지 2', '메시지 3', '메시지 4'], ['메시지 5', '메시지 6', '메시지 7']]);
   });
 });
 

@@ -44,6 +44,16 @@ const portNumber = z.coerce
   .min(1, { error: 'must be in 1-65535' })
   .max(65_535, { error: 'must be in 1-65535' });
 
+// 밀리초 정수 범위 변수 (오류 메시지에 값은 넣지 않는다)
+function millisecondsInRange(min: number, max: number) {
+  const range = `must be in ${String(min)}-${String(max)}`;
+  return z.coerce
+    .number({ error: 'must be an integer number of milliseconds' })
+    .int({ error: 'must be an integer number of milliseconds' })
+    .min(min, { error: range })
+    .max(max, { error: range });
+}
+
 // 상대 경로는 워크스페이스 루트 기준
 const filePath = z.string().min(1, { error: 'must not be empty' });
 
@@ -80,6 +90,14 @@ export const ServerEnvSchema = z.object({
     .min(100, { error: 'must be in 100-10000' })
     .max(10_000, { error: 'must be in 100-10000' })
     .default(2000),
+  // LLM 호출 시작부터 첫 토큰(또는 done)까지의 제한 시간 (모델 콜드 로드·Ollama 대기열 포함).
+  // 두 생성 제한 시간의 최댓값은 300000이다: Node 내장 fetch(undici)의 기본 headersTimeout/bodyTimeout이
+  // 300초라, 그보다 긴 값은 적용되지 못하고 undici가 먼저 연결을 끊어 ollama_unavailable로 잘못 보고된다.
+  GENERATION_START_TIMEOUT_MS: millisecondsInRange(1000, 300_000).default(120_000),
+  // 첫 토큰 이후 청크 사이의 최대 간격 (최댓값은 위와 같은 이유로 300000)
+  GENERATION_IDLE_TIMEOUT_MS: millisecondsInRange(1000, 300_000).default(60_000),
+  // SSE 하트비트 주석(`: ping`) 간격
+  SSE_HEARTBEAT_INTERVAL_MS: millisecondsInRange(1000, 60_000).default(15_000),
 });
 
 export interface ServerEnv {
@@ -104,6 +122,9 @@ export interface ServerEnv {
   readonly topicsConfigPath: string;
   readonly tokenizerCacheDir: string;
   readonly healthTimeoutMs: number;
+  readonly generationStartTimeoutMs: number;
+  readonly generationIdleTimeoutMs: number;
+  readonly sseHeartbeatIntervalMs: number;
 }
 
 // 루프백 호스트 이름만 허용한다 (LAN IP/임의 도메인으로 들어온 요청은 거부)
@@ -211,6 +232,9 @@ export function parseServerEnv(raw: RawEnv, workspaceRoot: string): Result<Serve
     topicsConfigPath: resolve(env.TOPICS_CONFIG_PATH),
     tokenizerCacheDir: resolve(env.TOKENIZER_CACHE_DIR),
     healthTimeoutMs: env.HEALTH_TIMEOUT_MS,
+    generationStartTimeoutMs: env.GENERATION_START_TIMEOUT_MS,
+    generationIdleTimeoutMs: env.GENERATION_IDLE_TIMEOUT_MS,
+    sseHeartbeatIntervalMs: env.SSE_HEARTBEAT_INTERVAL_MS,
   });
 }
 

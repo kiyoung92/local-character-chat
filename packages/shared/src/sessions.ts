@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { CHARACTER_ALTERNATE_GREETINGS_MAX_COUNT } from './characters.js';
+import { FinishReasonSchema, GenerationErrorCodeSchema } from './chat.js';
 import { CharacterLangSchema, MessageRoleSchema, MessageStatusSchema } from './enums.js';
 import {
   CharacterIdSchema,
@@ -14,7 +15,7 @@ import { DISALLOWED_CHARACTER_MESSAGE, isStorableText } from './internal/text-ru
 
 // 대화(세션) API 계약.
 // - GET/POST /api/sessions, GET/PATCH/DELETE /api/sessions/:id
-// - GET /api/sessions/:id/messages (활성 경로, 시간 순)
+// - GET /api/sessions/:id/messages (활성 경로의 최신 페이지, 시간 순, ?before=&limit=)
 // 요청/쿼리는 알 수 없는 키를 거부한다 (strictObject → 400, path '').
 // 제목·첫 인사·미리보기는 원문(raw)이며 {{char}}/{{user}} 치환은 표시 시점에 클라이언트가 한다 (macros.ts).
 // rerank_mode는 M6 전까지 계약에 없다 (PATCH에 보내면 400).
@@ -25,6 +26,9 @@ export const SESSION_LIST_MAX_LIMIT = 200;
 export const SESSION_LIST_DEFAULT_LIMIT = 200;
 // 목록 항목의 마지막 메시지 미리보기 길이 (서버가 원문을 코드 포인트 단위로 자른다)
 export const SESSION_MESSAGE_PREVIEW_LENGTH = 200;
+// 메시지 페이지 크기 (GET /api/sessions/:id/messages?limit=)
+export const SESSION_MESSAGES_DEFAULT_LIMIT = 50;
+export const SESSION_MESSAGES_MAX_LIMIT = 200;
 
 // --- 필드 스키마 ---
 
@@ -77,32 +81,32 @@ export type UpdateSessionInput = z.output<typeof UpdateSessionRequestSchema>;
 
 // --- 쿼리 ---
 
-const SESSION_LIST_LIMIT_MESSAGE = `limit은 1~${String(SESSION_LIST_MAX_LIMIT)} 사이의 정수여야 합니다.`;
-
-// 쿼리 값은 문자열이다. z.coerce 대신 숫자 문자열만 받는다 (1e1, ' 5', 반복 키로 생긴 배열은 400)
-const SessionListLimitSchema = z
-  .string({ error: SESSION_LIST_LIMIT_MESSAGE })
-  .regex(/^[0-9]{1,4}$/, { error: SESSION_LIST_LIMIT_MESSAGE })
-  .transform(Number)
-  .pipe(
-    z
-      .number()
-      .int({ error: SESSION_LIST_LIMIT_MESSAGE })
-      .min(1, { error: SESSION_LIST_LIMIT_MESSAGE })
-      .max(SESSION_LIST_MAX_LIMIT, { error: SESSION_LIST_LIMIT_MESSAGE }),
-  );
+// 쿼리 limit 스키마. 쿼리 값은 문자열이다. z.coerce 대신 숫자 문자열만 받는다 (1e1, ' 5', 반복 키로 생긴 배열은 400)
+function queryLimitSchema(max: number) {
+  const message = `limit은 1~${String(max)} 사이의 정수여야 합니다.`;
+  return z
+    .string({ error: message })
+    .regex(/^[0-9]{1,4}$/, { error: message })
+    .transform(Number)
+    .pipe(z.number().int({ error: message }).min(1, { error: message }).max(max, { error: message }));
+}
 
 // GET /api/sessions?characterId=&limit=. 삭제됐거나 없는 캐릭터 ID면 빈 목록이다 (404 아님)
 export const SessionListQuerySchema = z.strictObject({
   characterId: CharacterIdSchema.optional(),
-  limit: SessionListLimitSchema.default(SESSION_LIST_DEFAULT_LIMIT),
+  limit: queryLimitSchema(SESSION_LIST_MAX_LIMIT).default(SESSION_LIST_DEFAULT_LIMIT),
 });
 export type SessionListQuery = z.input<typeof SessionListQuerySchema>;
 export type SessionListQueryInput = z.output<typeof SessionListQuerySchema>;
 
-// GET /api/sessions/:id/messages. ?before=/?limit=은 I6 페이지네이션용으로 예약되어 지금은 400이다.
-export const SessionMessagesQuerySchema = z.strictObject({});
+// GET /api/sessions/:id/messages?before=&limit=. 활성 경로의 최신 limit개(기본 50)를 돌려준다.
+// before를 주면 그 메시지(활성 경로 위에 있어야 한다, 아니면 400)보다 오래된 메시지를 돌려준다.
+export const SessionMessagesQuerySchema = z.strictObject({
+  before: MessageIdSchema.optional(),
+  limit: queryLimitSchema(SESSION_MESSAGES_MAX_LIMIT).default(SESSION_MESSAGES_DEFAULT_LIMIT),
+});
 export type SessionMessagesQuery = z.input<typeof SessionMessagesQuerySchema>;
+export type SessionMessagesQueryInput = z.output<typeof SessionMessagesQuerySchema>;
 
 // --- 응답 ---
 
@@ -161,7 +165,7 @@ export const SessionListResponseSchema = z.object({
 });
 export type SessionListResponse = z.infer<typeof SessionListResponseSchema>;
 
-// 메시지 응답. 토큰 수, 피드백, finish_reason은 아직 내보내지 않는다 (I6/M2에서 필드 추가)
+// 메시지 응답. 토큰 수와 피드백은 아직 내보내지 않는다 (M2/M3에서 필드 추가)
 export const SessionMessageSchema = z.object({
   id: MessageIdSchema,
   parentId: MessageIdSchema.nullable(),
@@ -170,13 +174,21 @@ export const SessionMessageSchema = z.object({
   content: z.string(),
   status: MessageStatusSchema,
   modelProfileId: ModelProfileIdSchema.nullable(),
+  // 완료된 assistant 응답의 종료 사유 (그 외 null). 'length'면 최대 길이에서 끊긴 응답이다.
+  // 서버는 항상 보낸다. default(null)은 I6a 이전 형태의 응답(필드 없음)을 읽는 클라이언트 호환용이다
+  finishReason: FinishReasonSchema.nullable().default(null),
+  // 실패(failed) 메시지의 실패 코드 (그 외 null)
+  errorCode: GenerationErrorCodeSchema.nullable().default(null),
   createdAt: z.iso.datetime({ offset: true }),
   editedAt: z.iso.datetime({ offset: true }).nullable(),
 });
 export type SessionMessage = z.infer<typeof SessionMessageSchema>;
 
-// 활성 경로를 루트부터 시간 순으로 담는다
+// 활성 경로의 한 페이지를 루트 쪽부터 시간 순으로 담는다 (페이지 안에서 오래된 것이 먼저).
+// nextBefore = 더 오래된 페이지를 읽을 before 값 (items[0].id). 루트까지 다 읽었으면 null.
+// nextBefore의 default(null)은 필드가 없는 이전 형태 응답과의 호환용이다 (서버는 항상 보낸다)
 export const SessionMessageListResponseSchema = z.object({
   items: z.array(SessionMessageSchema).readonly(),
+  nextBefore: MessageIdSchema.nullable().default(null),
 });
 export type SessionMessageListResponse = z.infer<typeof SessionMessageListResponseSchema>;

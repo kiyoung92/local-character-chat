@@ -34,11 +34,11 @@ describe('migrate CLI', () => {
     expect(first.exitCode, first.stderr).toBe(0);
     expect(first.stdout).toContain('migrate: database is up to date');
     expect(second.exitCode, second.stderr).toBe(0);
-    expect(await countRows(database.client.pool, 'drizzle.__drizzle_migrations')).toBe(4);
+    expect(await countRows(database.client.pool, 'drizzle.__drizzle_migrations')).toBe(5);
     const tables = await database.client.pool.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
     );
-    expect(tables.rows[0]?.count).toBe('26');
+    expect(tables.rows[0]?.count).toBe('27');
   });
 });
 
@@ -144,7 +144,7 @@ describe('CLI .env 처리', () => {
       const result = await runNode(workspace.cliEntry('migrate'), envWithoutDatabaseUrl(), { timeoutMs: 60_000 });
 
       expect(result.exitCode, result.stderr).toBe(0);
-      expect(await countRows(target.client.pool, 'drizzle.__drizzle_migrations')).toBe(4);
+      expect(await countRows(target.client.pool, 'drizzle.__drizzle_migrations')).toBe(5);
     } finally {
       await target.stop();
     }

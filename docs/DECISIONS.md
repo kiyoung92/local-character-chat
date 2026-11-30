@@ -1,8 +1,8 @@
 # 의사결정 기록
 
-최종 수정: 2026-11-29
+최종 수정: 2026-11-30
 
-ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. ADR-011~012는 같은 날 사용자가 확정한 설계 §22/§23, ADR-013~015는 M0 구현 중, ADR-016~019는 M0 보강에서 내린 결정이다. ADR-024~026은 M1 I2, ADR-027~030은 M1 I3에서 내린 결정이다.
+ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. ADR-011~012는 같은 날 사용자가 확정한 설계 §22/§23, ADR-013~015는 M0 구현 중, ADR-016~019는 M0 보강에서 내린 결정이다. ADR-024~026은 M1 I2, ADR-027~030은 M1 I3, ADR-031~033은 M1 I4, ADR-034는 M1 I5, ADR-035~037은 M1 I6a(채팅 스트리밍 백엔드·계약)에서 내린 결정이다.
 
 ## ADR-001: 백엔드는 Python 대신 NestJS
 
@@ -253,7 +253,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
 - 결정 (M1 결정 D1): 구독자(SSE 연결)가 하나라도 있으면 생성을 계속한다. 구독자가 0이 되면 **유예 시간(환경 변수로 설정, 예시 30초)** 후 Ollama 요청을 `AbortController`로 중단하고, 그때까지의 부분 응답을 `cancelled` 상태로 저장한다. 유예 시간 안에 재연결하면 이어서 받는다(재개).
 - 검토한 대안: 연결 끊김 즉시 중단(새로고침·일시적 끊김에도 생성이 날아감), 끊겨도 끝까지 생성(GPU 낭비, 취소 불가).
 - 선택 이유: 재개를 가능하게 하면서도 아무도 보지 않는 생성이 무기한 GPU를 쓰지 않는다.
-- 영향: 필수 통합 테스트는 "구독자 0 + 유예 시간 경과 → Ollama 스트림 중단 + 부분 저장"으로 구체화한다. 유예 시간 env 변수는 구현 PR(I6/I7)에서 추가하고 `.env.example`·문서에 반영한다. ARCHITECTURE/TESTING의 해당 서술은 해당 PR에서 이 ADR 기준으로 정리한다. 상세 계획은 [PROJECT_STATUS](PROJECT_STATUS.md)의 M1 계획 참고.
+- 영향 (I6a 중간 상태, 2026-11-30): **I6에서는 연결이 끊겨도 생성을 절대 중단하지 않는다.** 구독자 계수·유예 환경 변수·`AbortController` 중단·`cancelled` 부분 저장·필수 통합 테스트는 모두 **I7**이다 ([ADR-035](#adr-035-m1-채팅-생성-수명주기-post가-생성을-시작하고-get-stream은-인메모리-버퍼를-구독한다)). 필수 통합 테스트는 "구독자 0 + 유예 시간 경과 → Ollama 스트림 중단 + 부분 저장"으로 구체화한다. 유예 시간 env 변수는 구현 PR(I6/I7)에서 추가하고 `.env.example`·문서에 반영한다. ARCHITECTURE/TESTING의 해당 서술은 해당 PR에서 이 ADR 기준으로 정리한다. 상세 계획은 [PROJECT_STATUS](PROJECT_STATUS.md)의 M1 계획 참고.
 
 ## ADR-024: 변경 요청 가드 (CSRF 방어)
 
@@ -378,7 +378,7 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
   4. Ollama HTTP 클라이언트는 정적 `OllamaModule`(`apps/api/src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`)이 제공하고 `HealthModule`과 `ModelsModule`이 같은 인스턴스를 쓴다 (`HealthModule`의 `ollamaHttpClientProvider`는 제거됨).
 - 검토한 대안: 서버가 설치 여부까지 검증(Ollama 장애 시 세션을 만들 수 없음), 새 환경 변수로 별도 타임아웃(설정 표면 증가), `/api/health`의 `components.ollama.models` 재사용(health는 프로브 집계 응답이며 `purposes`가 없고 장애 시 모델 목록 자체가 없음).
 - 선택 이유: 생성이 Ollama 가용성에 의존하지 않고, 설치 확인은 같은 종류의 상태 점검이라 같은 제한 시간을 쓰는 것이 일관된다. 클라이언트 공유는 `OLLAMA_HTTP_CLIENT` 하나만 교체하면 두 모듈의 테스트가 같은 가짜를 쓰게 한다.
-- 영향: `HEALTH_TIMEOUT_MS`가 `/api/models`도 제한한다 ([프로젝트 컨텍스트](PROJECT_CONTEXT.md)). `/api/models`는 요청 합치기·속도 제한이 없다 (`/api/health`와 같은 노출 수준, 후속 LOW). 설치되지 않은 모델이 선택된 대화의 생성 동작은 I6에서 정한다. [API 명세](API.md#get-apimodels), [기능 기록](features/2026-11-29-m1-sessions-models.md).
+- 영향: `HEALTH_TIMEOUT_MS`가 `/api/models`도 제한한다 ([프로젝트 컨텍스트](PROJECT_CONTEXT.md)). `/api/models`는 요청 합치기·속도 제한이 없다 (`/api/health`와 같은 노출 수준, 후속 LOW). ~~설치되지 않은 모델이 선택된 대화의 생성 동작은 I6에서 정한다.~~ **해소됨 (I6, 2026-11-30, 소유자 결정 DQ2 = A)**: 세션의 모델이 `/api/models`에서 알려진 `installed: false`이면 웹은 "보내기"를 비활성화하고 모델 변경 또는 `ollama pull <model>` 안내를 보인다 (I6b). Ollama가 꺼져 있거나 설치 여부를 모르면(`installed: null`) 전송을 허용하며, 실패하면 실패 말풍선이 나온다. **서버는 전송 시 설치 여부를 검사하지 않는다**: 생성 중 Ollama가 HTTP 404를 주면 `model_not_installed`(`ollama pull` 안내)로 처리해 `failed`로 저장한다 ([ADR-035](#adr-035-m1-채팅-생성-수명주기-post가-생성을-시작하고-get-stream은-인메모리-버퍼를-구독한다)). [API 명세](API.md#get-apimodels), [기능 기록](features/2026-11-29-m1-sessions-models.md).
 
 ## ADR-034: 채팅 컨텍스트 빌더는 순수 함수, 고정 슬롯 배치, 연속된 최신 구간 예산
 
@@ -398,4 +398,54 @@ ADR-001~010은 2026-11-29 사용자와 합의된 설계에서 확정되었다. A
   10. **읽기 경로**: `packages/db`의 `getChatContextSource(owner, sessionId)`는 `REPEATABLE READ`·`READ ONLY` 트랜잭션에서 세션·고정 버전·현재 캐릭터 이름·페르소나·활성 경로를 일관된 스냅샷으로 읽는다. 세션 가시성 규칙을 따르며(삭제된 세션·캐릭터는 `not_found`), `example_dialogs`와 `lang`은 읽을 때 zod로 검증한다. 활성 경로 CTE는 `selectActivePath`로 `listActivePath`와 공유하며, **`CYCLE` 절을 제거하고 `깊이 < 세션 메시지 수` 상한 + 첫 방문(`DISTINCT ON (id) ... ORDER BY id, depth`) 방식으로 바꿨다**: `CYCLE ... USING visited`는 모든 재귀 행에 조상 ID 배열을 저장해 O(n²)였다 (10,000개 사슬 5.6 s / 임시 약 1.9 GB → 62 ms / 약 20 MB, 손상된 순환의 결과는 동일). [데이터 모델](DATA_MODEL.md#채팅-컨텍스트-읽기-m1-i5).
 - 검토한 대안: `@lcc/core`에 배치(타입 전용이고 포트 18개 검사 테스트가 있음), `@lcc/shared`에 배치(웹과 공유되는 계약 패키지), `@lcc/adapters`에 배치(어댑터는 외부 시스템 경계), 프로필별 레이아웃 분기(검증된 템플릿이 하나뿐이라 분기 없이 시작), 고정 슬롯이 넘칠 때 일부를 잘라 전송(작성자 정의가 조용히 훼손됨, Q1 = A로 오류), 메시지 쌍 단위 제외(Q3 = A로 개별 메시지), 서브 예산(① ≤ 3000 등)을 코드로 강제(I5에서는 참고용으로만 둠).
 - 선택 이유: 순수 함수는 I/O 없이 결정적으로 테스트되고 I6이 입력만 모으면 된다. 최신 연속 구간은 대화 일관성을 지키고 `firstIncludedMessageId` 하나로 UI 안내를 표현한다. 120%와 출력 예약은 비일치 토크나이저·채팅 템플릿의 과소 추정에 대한 안전 여유다. 실제 Qwen3 토크나이저로 잰 추정은 실제 ChatML 토큰 수 이상이었다 (ko 196/177, ko+페르소나 230/195, en 169/144, ja 202/169, 이모지·코드 247/222: 추정/실제).
-- 영향: I6은 `getChatContextSource`로 입력을 모으고 `buildChatContext`를 호출한 뒤 `context_overflow`를 사용자용 오류로 바꾸며, `excludedCount > 0`이면 SSE `meta`로 한 번 안내한다 (Q7). 추정은 동기 CPU(측정: 아래 기능 기록)이므로 워커 스레드·① 카운트 캐시 결정은 I6에서 실측과 함께 한다. I6은 추정치와 `prompt_eval_count` **숫자만** 로그에 남기고 프롬프트 본문은 남기지 않는다. 사용자 텍스트의 리터럴 특수 토큰 처리는 I6 보안 리뷰 대상이다. 활성 경로 전체 읽기(상한 없음)는 M2/M4에서 키셋·최신순 제한 읽기로 바꾼다. [기능 기록](features/2026-11-30-m1-context-builder.md).
+- 영향: I6은 `getChatContextSource`로 입력을 모으고 `buildChatContext`를 호출한 뒤 `context_overflow`를 사용자용 오류로 바꾸며, `excludedCount > 0`이면 SSE `meta`로 한 번 안내한다 (Q7). 추정은 동기 CPU(측정: 아래 기능 기록)이므로 워커 스레드·① 카운트 캐시 결정은 I6에서 실측과 함께 한다. I6은 추정치와 `prompt_eval_count` **숫자만** 로그에 남기고 프롬프트 본문은 남기지 않는다. 사용자 텍스트의 리터럴 특수 토큰 처리는 I6 보안 리뷰 대상이었고 결과는 [ADR-037](#adr-037-리터럴-특수-토큰은-i6에서-수용하고-m5-카드-가져오기-전에-무력화한다)이다. **I6a 갱신**: 워커 스레드·① 카운트 캐시는 추가하지 않았다 (측정 p95 ≤ 69 ms, [기능 기록](features/2026-11-30-m1-chat-streaming-api.md#ac21-측정)). 제외 안내는 SSE `meta`의 `context.excludedCount`로 전달된다. 로그는 숫자·ID·열거값만 남긴다. 활성 경로 전체 읽기(상한 없음)는 M2/M4에서 키셋·최신순 제한 읽기로 바꾼다. [기능 기록](features/2026-11-30-m1-context-builder.md).
+
+## ADR-035: M1 채팅 생성 수명주기: POST가 생성을 시작하고 GET /stream은 인메모리 버퍼를 구독한다
+
+- 날짜: 2026-11-30
+- 상태: 유효
+- 배경: 기존 설계 문서가 서로 어긋났다. 시퀀스 다이어그램은 `GET /stream`에서 생성을 시작하는 것으로, 본문은 `POST`에서 시작하는 것으로 서술했다. 또 SSE 이벤트에 `cancelled`가 없었고, "한 트랜잭션"에 outbox·Safety·lease가 섞여 있었으며(각각 M3·M7·M4), 연결 끊김 처리가 ADR-023과 TESTING 서술 사이에서 충돌했다. I6a는 백엔드와 계약만 구현한다 (웹은 I6b). 소유자 결정 (2026-11-30): D-SPLIT = 두 PR(I6a 백엔드·계약, I6b 웹), DQ1 = A 컨텍스트 초과 시 전송 거부, DQ2 = A 미설치 모델은 UI에서 보내기 비활성화(알 수 없으면 허용), DQ3 = A 최신 50개 + "이전 메시지 더 보기", DQ4 = A 데스크톱 Enter 전송·Shift+Enter 줄바꿈(IME 조합 중에는 전송하지 않음, 터치 기기는 Enter 줄바꿈), DQ5 = A D13 안내는 그 응답 근처에만 일시적으로 `role="status"`.
+- 결정:
+  1. **생성은 `POST /api/sessions/:id/messages`에서 시작한다.** 검증 → 컨텍스트 빌드 → 전송 트랜잭션(커밋) → 버퍼 `open` → 러너 분리 실행 → 202. `GET /api/generations/:id/stream`은 **구독만** 한다 (offset 0부터 재생 후 실시간).
+  2. **`generationId`는 조수 메시지의 UUIDv7과 같다.** 생성은 조수 메시지당 하나이고(M2 재생성은 형제 메시지를 만든다) 별도 컬럼이 필요 없다. 변환은 `@lcc/shared`의 `generationIdForMessage`(런타임 `parse`, `as` 없음). 새로고침 뒤 웹은 `streaming` 리프에서 스트림 URL을 만든다.
+  3. **M1 전송 트랜잭션** = 멱등 키 + 사용자 메시지(`complete`) + 조수 메시지(`streaming`, `''`) + `active_leaf_id` + `last_active_at`. **완료 트랜잭션** = 조수 메시지의 `content`/`status`/`prompt_tokens`/`completion_tokens`/`finish_reason`(실패는 부분 `content` + `error_code`). 저장이 SSE 종료 이벤트보다 **먼저**다. outbox(M3), foreground lease(M4), Safety.input/output과 `blocked`(M7)는 M1에 해당 없다.
+  4. **SSE 순서**: `meta` → `token` × N → `done` | `error`. `cancelled`(I7)와 `blocked`(M7)는 스키마와 판별 유니온에만 정의하고 I6a는 보내지 않는다. `id:`는 offset(토큰 0..n-1, 종료 이벤트 n)이지만 **`Last-Event-ID`는 I6에서 무시**한다 (재생은 항상 0부터).
+  5. **연결 종료 임시 규칙**: I6에서는 구독자가 없어져도 생성을 중단하지 않는다 (러너는 자체 `AbortController`로 타임아웃·종료에만 중단). ADR-023(유예 후 중단, `cancelled` 부분 저장, 구독자 계수, 유예 env, 필수 통합 테스트)은 I7이 구현한다.
+  6. **인메모리 버퍼**: `GenerationBuffer` 포트 구현(`InMemoryGenerationBuffer`). 종료 후 60초 보관·퇴거, 생성당 구독자 10명 상한(429). 토큰은 메모리에만 있다. **단일 api 인스턴스 가정**(버퍼·레지스트리·부팅 스윕이 프로세스 로컬)이며 프로덕션 대체는 Redis Streams다.
+  7. **오류 코드와 사유**: `GENERATION_ERROR_CODES` = `ollama_unavailable`, `model_not_installed`(HTTP 404), `timeout`, `interrupted`, `internal`. 실패는 `messages.status='failed'`와 `error_code`(마이그레이션 `0004`)로 저장해 새로고침 뒤에도 사유가 남는다. 분류: 시작·유휴 타임아웃 → `timeout`, 종료·재시작 → `interrupted`, 연결 실패 → `ollama_unavailable`, 그 외(HTTP 오류·잘못된 응답·스트림 오류·DB 오류) → `internal`.
+  8. **타임아웃**: `GENERATION_START_TIMEOUT_MS`(기본 120000, 1000~**300000**: LLM 호출 시작부터 첫 토큰/완료까지, 콜드 로드·Ollama 대기열 포함), `GENERATION_IDLE_TIMEOUT_MS`(기본 60000, 1000~**300000**: 첫 토큰 이후 청크 사이). 상한이 300000인 이유: Node 기본 HTTP 클라이언트(undici)의 `headersTimeout`/`bodyTimeout`이 300초라 그보다 큰 값은 적용되지 않고 `ollama_unavailable`로 잘못 보고된다 (코드 리뷰 CR-3). 첫 토큰 타이머 환경 변수는 처음 `GENERATION_FIRST_TOKEN_TIMEOUT_MS`로 계획했으나 공개 저장소 안전 테스트가 `_TOKEN_` 포함 `.env.example` 키를 자격 증명으로 보므로 `GENERATION_START_TIMEOUT_MS`로 바꿨다 (테스트의 휴리스틱은 완화하지 않음). `SSE_HEARTBEAT_INTERVAL_MS`(기본 15000, 1000~60000)는 `: ping` 주기다.
+  9. **종료 동작**: `beforeApplicationShutdown`에서 `shuttingDown` 플래그를 세워 새 전송·구독을 503 `SERVICE_UNAVAILABLE`로 거부하고, 실행 중 생성을 `interrupted`로 중단·저장(최대 3초 대기)한 뒤 열린 SSE 응답을 끝낸다. 종료 후 시작된 러너는 즉시 중단한다 (코드 리뷰 CR-4).
+  10. **부팅 스윕**: `onApplicationBootstrap`(listen 전)에서 `streaming` 행을 모두 `failed`/`interrupted`로 바꾼다. 오류는 치명적이지 않다. 살아 있는 생성이 없는 `streaming` 리프는 다음 전송 트랜잭션 안에서도 정리하므로 영구 409가 되지 않는다.
+  11. **제공자 출력의 NUL은 제거한다** (U+FFFD 대체가 아님): 러너가 버퍼 추가·DB 저장 전에 제거해 스트림 텍스트와 저장 내용이 같다. PostgreSQL text가 NUL을 저장하지 못해 완료·실패 쓰기가 모두 실패하고 행이 `streaming`으로 남는 문제(보안 리뷰 SEC-1)를 막는다. 실패 저장이 예외로 끝나면 내용 `''`로 한 번 더 시도한다.
+  12. **로그**: 생성마다 한 줄 `generation finished`에 숫자·ID·열거값만 (추정 토큰, `prompt_eval_count`, `eval_count`, 비율, 포함/제외 개수, 추정 방식, 소요 시간, 결과 코드). 프롬프트·메시지·캐릭터 텍스트·`Idempotency-Key` 값은 남기지 않는다 (요청 로그의 해당 헤더 값은 `[REDACTED]`).
+- 검토한 대안: `GET /stream`에서 생성 시작(기존 시퀀스 다이어그램의 서술, 전송 트랜잭션·멱등성과 분리됨), 별도 `generation` 컬럼(M1에서 조수 메시지와 1:1이라 불필요), EventSource(HTTP 상태를 못 보고 자동 재연결·`Last-Event-ID`가 I7과 얽힘. 웹은 `fetch` 스트리밍 + 손으로 만든 SSE 파서를 I6b에서 쓴다), 종료 시 실행 중 생성을 그대로 둠(`app.close()`가 멈출 수 있음, CR-4), NUL을 U+FFFD로 대체(보안 리뷰가 제안한 대안, 제거가 더 단순하다고 판단).
+- 선택 이유: `POST`에서 시작하면 전송 트랜잭션과 멱등성이 한곳에 있고, 재연결·다중 구독자·탭 종료가 생성에 영향을 주지 않는다. 메모리 버퍼는 로컬 단일 인스턴스에서 가장 단순하고 `GenerationBuffer` 포트로 교체 가능하다.
+- 영향: [아키텍처](ARCHITECTURE.md#채팅-1턴-흐름-m1-i6a-구현됨-웹-ui는-i6b), [API 명세](API.md), [데이터 모델](DATA_MODEL.md#채팅-스트리밍-스키마-m1-i6a). 서버 재시작 시 진행 중이던 응답은 부분 내용 없이 `interrupted`로 실패한다. api를 둘 이상 띄우면 스트림 404와 오인 스윕이 생긴다. I7이 ADR-023을 구현할 때 `messages_finish_reason_status_check`(완료 행에만 `finish_reason`)를 `cancelled`도 허용하도록 완화해야 할 수 있다. 스트림 구독자가 읽지 않고 버티는 경우 종료는 소켓 닫힘에 의존한다 (5초 안에 종료됨을 통합 테스트가 확인). [기능 기록](features/2026-11-30-m1-chat-streaming-api.md).
+
+## ADR-036: 멱등 키 저장(`idempotency_keys`)과 전송 오류 우선순위
+
+- 날짜: 2026-11-30
+- 상태: 유효
+- 배경: 같은 메시지를 네트워크 재시도 등으로 두 번 보내도 행과 LLM 호출이 한 번이어야 한다 (설계 §12 `Idempotency-Key`). 저장 테이블은 I2에서 I6으로 미뤄 두었다. 동시에 여러 요청과 경쟁해도 5xx·데드락이 없어야 한다.
+- 결정:
+  1. **키 형식**: `Idempotency-Key` 헤더 `^[A-Za-z0-9._:-]{8,128}$`. 클라이언트는 메시지를 새로 작성할 때마다 새 키를 만들고 네트워크 재시도에는 같은 키를 쓴다 (웹은 I6b).
+  2. **저장**: `idempotency_keys` 테이블, PK `(owner_id, key)`, `request_hash = sha256hex(JSON.stringify(['send-message:v1', sessionId, content]))`, 사용자·조수 메시지 id를 함께 저장. `messages`로의 FK는 없다 (키를 메시지보다 먼저 넣으므로). 사용자·세션 물리 삭제 때 cascade. TTL·정리는 M1에 없다 (후속).
+  3. **의미**: 같은 키 + 같은 세션 + 같은 해시 → **200**과 최초 응답과 같은 본문 (새 행·LLM 호출 없음, 생성이 진행 중이어도 200). 같은 키가 다른 세션이나 다른 내용이면 **422** `IDEMPOTENCY_KEY_REUSED`.
+  4. **순서와 잠금**: 전송 트랜잭션은 세션 행 `FOR NO KEY UPDATE`를 가장 먼저 잡고, 그 아래에서 키를 새 문장으로 다시 조회한 뒤 `INSERT ... ON CONFLICT (owner_id, key) DO NOTHING`으로 선점한다. 동시 같은 키 20개는 세션 잠금에서 직렬화되어 `created` 1 + `replayed` 19이고 러너는 한 번 시작한다. 같은 키가 다른 세션과 동시에 오면 유니크 항목에서 대기하고 한쪽만 `created`다.
+  5. **오류 우선순위** (앞에서 걸리면 그 응답): 훅(421/403/415/413) → 400 헤더·본문·`:id` 검증 → (종료 중이면 503) → 404 세션 → 200 재전송 또는 422 키 재사용 → 409 `GENERATION_IN_PROGRESS` → 422 `MODEL_NOT_AVAILABLE` → 422 `CONTEXT_OVERFLOW` → 409 `CONFLICT`(리프·모델 변경). **400끼리의 순서는 계약이 아니다** (Nest가 파라미터 파이프를 병렬 실행해 실제로는 `:id`가 먼저 보고될 수 있음). 락 이후 같은 판정을 트랜잭션 안에서 다시 한다.
+  6. **리프 재검증**: 컨텍스트는 `REPEATABLE READ` 스냅샷에서 읽으므로 낡을 수 있다. 세션 행을 잠근 뒤 `active_leaf_id`와 `model_profile_id`가 스냅샷과 다르면 아무것도 쓰지 않고 409 `CONFLICT`를 돌려준다 (클라이언트는 목록을 새로 읽고 입력을 유지).
+  7. **D4(스트리밍 중 전송 차단)**: 활성 리프가 `streaming`이고 살아 있는 생성이면 409 `GENERATION_IN_PROGRESS`. `registry.reserve`를 트랜잭션 전에 호출해 방금 커밋된 리프를 죽은 행으로 오판하지 않는다. 살아 있는 생성이 없는 `streaming` 리프는 같은 트랜잭션에서 `failed`/`interrupted`로 정리한다.
+  8. **키 값은 로그에 남기지 않는다.**
+- 검토한 대안: `idempotency_keys`에서 `messages`로의 FK(키 행을 메시지보다 먼저 넣으므로 즉시 검사 FK가 실패해 제외).
+- 선택 이유: 세션 행 잠금 하나로 같은 세션의 전송을 직렬화하면 멱등 재응답, D4, 리프 재검증이 모두 같은 임계 구역에서 일관되게 판정된다. 잠금 순서가 고정이라 데드락이 없다 (20개 동시 테스트·두 키 경쟁 5회 반복·교차 세션 경쟁 20회 테스트가 5xx와 40P01 없음을 확인).
+- 영향: 메시지 물리 삭제(M2)가 생기면 키 행의 id가 오래될 수 있다 (재전송 응답의 id로 스트림이 404이면 웹이 목록을 새로 읽는다, M2에서 재검토). 키 행이 무한히 쌓인다 (대략 10만 건당 약 35 MB, soft delete된 세션의 행은 cascade되지 않음). TTL 정리에는 `created_at` 인덱스가 필요하다 ([프로젝트 현황](PROJECT_STATUS.md#i6a-후속-작업)). [데이터 모델](DATA_MODEL.md#전송-트랜잭션-m1-i6a), [API 명세](API.md#post-apisessionsidmessages).
+
+## ADR-037: 리터럴 특수 토큰은 I6에서 수용하고 M5 카드 가져오기 전에 무력화한다
+
+- 날짜: 2026-11-30
+- 상태: 유효
+- 배경: 사용자·캐릭터 텍스트에 채팅 템플릿 구분자(예: `<|im_start|>`)가 그대로 들어 있으면 모델 런타임이 제어 토큰으로 해석해 역할 경계를 흔들 수 있다. I5(ADR-034)가 이 결정을 I6 보안 리뷰로 넘겼다. 메시지는 Ollama에 구조화된 `messages[].content`로만 전달된다 (`prompt`/`raw`/`template`/`system`/`keep_alive` 필드 없음).
+- 결정: **I6에서는 재작성하지 않고 수용하며 문서화한다.** 로컬 단일 사용자가 모든 텍스트를 직접 작성하므로 공격자가 없다. **M5의 신뢰할 수 없는 카드 가져오기 전에 반드시 닫는다 (hard gate)**: 프롬프트 조립(컨텍스트 빌더) 단계에서 제어 토큰 모양(`/<\|[A-Za-z0-9_]{1,64}\|>/`, `<start_of_turn>`, `<end_of_turn>`, `[INST]`, `[/INST]`, `<s>`, `</s>` 등)의 여는 `<`/`[` 뒤에 U+200B를 넣어 무력화하고 DB에는 원문을 그대로 둔다. 가져오기 시 경고를 표시하고 스텁 테스트를 추가하며 이 ADR을 갱신한다.
+- 검토한 대안: I6에서 바로 무력화(원문이 모델에 그대로 가야 한다는 요구와 충돌하고 I6 위협 모델에 필요 없음, 오탐 부작용), 저장 시 변환(원문 손실), 무대응(M5에서 위험).
+- 선택 이유: 현재 위협 모델에서 위험이 없고, 가져온 카드가 들어오는 M5에서야 필요해진다. 조립 단계 변환은 저장 데이터를 보존한다.
+- 영향: M5 인수 기준에 항목을 추가해야 한다 ([프로젝트 현황](PROJECT_STATUS.md#i6a-후속-작업)). 보안 리뷰(I6a) 결과: `No security blockers`, 로컬 프로세스가 Origin을 위조하는 경우와 전역 스트림 상한 없음은 위협 모델 밖이다.

@@ -4,7 +4,7 @@ import { runMigrations } from '../../src/index.js';
 import { startEmptyDatabase } from './support.js';
 import type { TestDatabase } from './support.js';
 
-// AC3: 빈 데이터베이스에 마이그레이션을 적용해 확장, 26개 테이블, 인덱스를 만든다. 재실행은 no-op이다.
+// AC3: 빈 데이터베이스에 마이그레이션을 적용해 확장, 27개 테이블, 인덱스를 만든다. 재실행은 no-op이다.
 
 const EXPECTED_TABLES = [
   'app_settings',
@@ -19,6 +19,7 @@ const EXPECTED_TABLES = [
   'chat_sessions',
   'dead_letters',
   'gpu_lease',
+  'idempotency_keys',
   'image_generation_outputs',
   'image_generations',
   'llm_calls',
@@ -86,14 +87,14 @@ describe('마이그레이션 적용 (빈 DB)', () => {
     expect(result.rows.map((row) => row.extname)).toEqual(['pg_trgm', 'vector']);
   });
 
-  it('설계 §11의 26개 테이블이 정확히 만들어진다', async () => {
+  it('설계 §11의 26개 테이블 + 0004의 idempotency_keys, 모두 27개 테이블이 정확히 만들어진다', async () => {
     const tables = await publicTables();
-    expect(tables).toHaveLength(26);
+    expect(tables).toHaveLength(27);
     expect(tables).toEqual(EXPECTED_TABLES);
   });
 
-  it('마이그레이션 네 건이 기록된다 (0000 확장, 0001 init, 0002 character_versions 가드, 0003 personas soft delete)', async () => {
-    expect(await appliedMigrationCount()).toBe(4);
+  it('마이그레이션 다섯 건이 기록된다 (0000 확장, 0001 init, 0002 character_versions 가드, 0003 personas soft delete, 0004 chat streaming)', async () => {
+    expect(await appliedMigrationCount()).toBe(5);
   });
 });
 
@@ -471,7 +472,7 @@ describe('마이그레이션 재실행 (멱등)', () => {
     await expect(runMigrations(database.client.db)).resolves.toBeUndefined();
 
     expect(await publicTables()).toEqual(before);
-    expect(await appliedMigrationCount()).toBe(4);
+    expect(await appliedMigrationCount()).toBe(5);
   });
 });
 
@@ -495,5 +496,79 @@ describe('0003 personas soft delete (pg_attribute, pg_constraint)', () => {
     expect(result.rows[0]?.contype).toBe('c');
     expect(result.rows[0]?.definition).toContain('deleted_at IS NULL');
     expect(result.rows[0]?.definition).toContain('NOT is_default');
+  });
+});
+
+describe('0004 chat streaming (pg_catalog, AC19)', () => {
+  async function constraintDefinition(table: string, name: string): Promise<string | undefined> {
+    const result = await database.client.pool.query<{ definition: string }>(
+      'SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = $1::regclass AND conname = $2',
+      [table, name],
+    );
+    return result.rows[0]?.definition;
+  }
+
+  it('idempotency_keys: (owner_id, key) 복합 기본키 (유일성 보장)', async () => {
+    expect(await constraintDefinition('idempotency_keys', 'idempotency_keys_pk')).toBe('PRIMARY KEY (owner_id, key)');
+  });
+
+  it('idempotency_keys CHECK: 키 길이 8~128, request_hash는 소문자 sha256 hex', async () => {
+    expect(await constraintDefinition('idempotency_keys', 'idempotency_keys_key_check')).toContain('char_length(key) >= 8');
+    expect(await constraintDefinition('idempotency_keys', 'idempotency_keys_key_check')).toContain('char_length(key) <= 128');
+    expect(await constraintDefinition('idempotency_keys', 'idempotency_keys_request_hash_check')).toContain("'^[0-9a-f]{64}$'");
+  });
+
+  it('idempotency_keys의 FK는 users, chat_sessions 둘뿐이고 모두 ON DELETE CASCADE다 (messages FK 없음)', async () => {
+    const result = await database.client.pool.query<{ target: string; confdeltype: string }>(
+      `SELECT confrelid::regclass::text AS target, confdeltype::text AS confdeltype
+         FROM pg_constraint WHERE conrelid = 'idempotency_keys'::regclass AND contype = 'f' ORDER BY 1`,
+    );
+    expect(result.rows).toEqual([
+      { target: 'chat_sessions', confdeltype: 'c' },
+      { target: 'users', confdeltype: 'c' },
+    ]);
+  });
+
+  it('idempotency_keys_session_id_idx: 세션 삭제 cascade용 전체 btree 인덱스', async () => {
+    const definition = await indexDefinition('idempotency_keys_session_id_idx');
+    expect(definition).toContain('USING btree (session_id)');
+    expect(definition).not.toContain('WHERE');
+  });
+
+  it('messages.error_code: NULL 허용 text, 기본값 없음', async () => {
+    const result = await database.client.pool.query<{ data_type: string; is_nullable: string; column_default: string | null }>(
+      `SELECT data_type, is_nullable, column_default FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'messages' AND column_name = 'error_code'`,
+    );
+    expect(result.rows).toEqual([{ data_type: 'text', is_nullable: 'YES', column_default: null }]);
+  });
+
+  it('messages CHECK: error_code 값 목록, error_code는 failed 상태에서만', async () => {
+    const codes = await constraintDefinition('messages', 'messages_error_code_check');
+    for (const code of ['ollama_unavailable', 'model_not_installed', 'timeout', 'interrupted', 'internal']) {
+      expect(codes, code).toContain(`'${code}'`);
+    }
+    const status = await constraintDefinition('messages', 'messages_error_code_status_check');
+    expect(status).toContain('error_code IS NULL');
+    expect(status).toContain("status = 'failed'");
+  });
+
+  it('messages CHECK: finish_reason은 stop/length, finish_reason은 complete 상태에서만 (DB-1)', async () => {
+    const values = await constraintDefinition('messages', 'messages_finish_reason_check');
+    expect(values).toContain("'stop'");
+    expect(values).toContain("'length'");
+    const status = await constraintDefinition('messages', 'messages_finish_reason_status_check');
+    expect(status).toContain('finish_reason IS NULL');
+    expect(status).toContain("status = 'complete'");
+    const validated = await database.client.pool.query<{ conname: string; convalidated: boolean }>(
+      "SELECT conname, convalidated FROM pg_constraint WHERE conrelid = 'messages'::regclass AND conname LIKE 'messages\\_%check' ORDER BY conname",
+    );
+    expect(validated.rows.filter((row) => row.conname.includes('finish_reason') || row.conname.includes('error_code')).every((row) => row.convalidated)).toBe(true);
+  });
+
+  it('messages_streaming_idx: (id) WHERE status = streaming 부분 btree 인덱스', async () => {
+    const definition = await indexDefinition('messages_streaming_idx');
+    expect(definition).toContain('USING btree (id)');
+    expect(definition).toContain("WHERE (status = 'streaming'::text)");
   });
 });

@@ -5,6 +5,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpException,
   InternalServerErrorException,
   Post,
 } from '@nestjs/common';
@@ -254,5 +255,12 @@ describe('mapException', () => {
     for (const [status, code] of expected) {
       expect(mapException(Object.assign(new Error('x'), { statusCode: status })).body.error.code, String(status)).toBe(code);
     }
+  });
+
+  it('HttpException 503은 SERVICE_UNAVAILABLE로 매핑한다 (종료 중 거부)', () => {
+    const mapped = mapException(new HttpException('shutting down', 503));
+
+    expect(mapped.status).toBe(503);
+    expect(mapped.body.error.code).toBe('SERVICE_UNAVAILABLE');
   });
 });

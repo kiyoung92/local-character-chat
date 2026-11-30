@@ -38,6 +38,16 @@ make dev       # up -> build -> tsc watch + api + worker + web
 - 파일이 없거나 검증에 실패하면 api는 부팅 시 `tokenizer files unavailable; using heuristic token estimate (run make tokenizers)` 경고를 한 번 남기고 휴리스틱 추정을 쓴다. UI에는 "(대략적인 추정)"으로 표시된다.
 - 로드 시간은 부팅 시 약 0.2초, 프로세스 메모리는 약 350 MB 늘어난다 (참고/검증 환경 측정).
 
+## 채팅 스트리밍 운영 (M1 I6a)
+
+- **마이그레이션 `0004_chat_streaming`**: `make migrate`를 **api를 중지한 상태에서** 실행한다. 새 테이블·컬럼·부분 인덱스·`messages` CHECK 4개를 만들며 CHECK와 인덱스 생성이 `messages`에 잠금을 건다 (메시지 21만 건에서 약 0.23초, 약 100만 건당 1초 수준으로 추정). expand 전용이라 이전 앱 버전은 그대로 동작하고 앱 롤백에 스키마 롤백은 필요 없다. 수동 되돌리기는 [데이터 모델](../DATA_MODEL.md#마이그레이션-운영-지침)의 `0004` 롤백 메모.
+- **환경 변수** (`.env.example`, 모두 선택): `GENERATION_START_TIMEOUT_MS`(기본 120000, 첫 토큰까지), `GENERATION_IDLE_TIMEOUT_MS`(기본 60000, 토큰 사이), `SSE_HEARTBEAT_INTERVAL_MS`(기본 15000). 두 타임아웃의 최댓값은 300000이다 (Node HTTP 클라이언트의 300초 기본 제한). 큰 모델의 콜드 로드가 오래 걸리거나 Ollama 대기열(`OLLAMA_NUM_PARALLEL=1`)에서 기다리면 `timeout` 실패가 나므로 필요하면 `GENERATION_START_TIMEOUT_MS`를 늘린다.
+- **재시작과 `interrupted`**: 응답 토큰은 api 프로세스 메모리에만 있다. api가 생성 중에 종료·충돌하면 그 응답은 `failed` + `interrupted`("서버가 다시 시작되어 응답이 중단되었습니다.")로 바뀌고 부분 내용은 사라진다 (정상 종료 시에는 최대 3초 동안 부분 내용을 저장한다). 다음 시작의 부팅 스윕(`orphaned generations swept` 로그, `{count}`)이 `streaming`으로 남은 행을 정리하며, 정리가 실패해도(DB 다운 등) 다음 전송이 같은 정리를 한다.
+- **단일 api 인스턴스**: 스트림 버퍼와 생성 목록이 프로세스 로컬이다. 같은 DB에 api를 둘 이상 띄우지 않는다 (스트림이 404가 되고 부팅 스윕이 다른 프로세스의 살아 있는 응답을 `interrupted`로 바꾼다).
+- **종료**: SIGTERM/SIGINT 후 새 전송·구독은 503, 실행 중 생성은 중단·저장되고 SSE 연결이 닫힌다. 10초 강제 종료 안에 끝난다.
+- **로그**: 생성마다 `generation finished` 한 줄(숫자·ID·결과 코드만)을 확인한다. 메시지·프롬프트 내용과 `Idempotency-Key` 값은 로그에 없다.
+- **`curl`로 보내기**: 변경 요청 가드를 위해 `Origin`이 필요하고 `Idempotency-Key` 헤더(8~128자)가 필수다 ([API 명세](../API.md#post-apisessionsidmessages)). SSE는 `curl -N http://127.0.0.1:3000/api/generations/<generation-id>/stream`(`Host`가 허용 목록 안이어야 한다).
+
 ## API 직접 호출 (`curl`)
 
 `GET` 요청(예: `/api/health`, `/api/personas`, `/api/characters`)은 헤더 없이 호출할 수 있다. `POST`/`PUT`/`PATCH`/`DELETE`는 변경 요청 가드(CSRF 방어, M1 I2)가 `Origin` 없는 요청을 거부하므로 `Origin: http://127.0.0.1:<WEB_DEV_PORT>`(기본 포트 5173)를 직접 붙인다. 본문이 있으면 `Content-Type: application/json`, 본문이 없는 `DELETE`는 `Content-Type`을 보내지 않는다 (규칙과 예시는 [API 명세](../API.md#변경-요청-가드-m1-i2), [ADR-024](../DECISIONS.md)).
@@ -139,6 +149,7 @@ docker compose 프로젝트 이름: `lcc` ([ADR-009](../DECISIONS.md), [ADR-020]
 - worker는 Postgres/Kafka에 연결하지 못하면 약 10~15초 안에 종료 코드 1로 끝난다 (Kafka 도달 불가 시 약 10.8초). 먼저 `make up`을 확인한다.
 - 환경 변수·YAML 설정 오류는 변수/경로 이름만 출력되며 종료 코드 1이다 (값은 출력되지 않는다).
 - Kafka는 `127.0.0.1:19092`(기본값, `KAFKA_HOST_PORT`)로 접속한다 (`localhost`는 IPv6 `::1`을 먼저 시도할 수 있어 사용하지 않는다).
+- 대화에서 "다른 창에서 응답을 만들고 있습니다"(409 `GENERATION_IN_PROGRESS`)가 계속 나오면 그 대화의 마지막 조수 메시지가 `streaming`인 채 남은 경우다. 살아 있는 생성이 없으면 다음 전송이 자동으로 `failed`로 정리하며, api를 재시작해도 부팅 스윕이 정리한다.
 - 헬스 체크에서 Kafka가 처음에 `TIMEOUT`으로 `down`이어도 브로커가 올라오면 api 재시작 없이 복구된다.
 
 - 메모리 부족 시 Kafka를 Redpanda로 대체 가능 (코드 변경 없음).

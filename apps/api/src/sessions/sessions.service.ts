@@ -2,6 +2,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { selectableChatProfile } from '@lcc/adapters';
 import type { CurrentUser } from '@lcc/core';
 import type {
+  MessageNotOnActivePath,
   SessionCreateError,
   SessionMessageRecord,
   SessionNotFound,
@@ -20,6 +21,7 @@ import type {
   SessionListResponse,
   SessionMessage,
   SessionMessageListResponse,
+  SessionMessagesQueryInput,
   SessionSummary,
   UpdateSessionInput,
 } from '@lcc/shared';
@@ -37,6 +39,7 @@ export const SESSION_NOT_FOUND_MESSAGE = 'Session not found';
 const VALIDATION_FAILED_MESSAGE = 'Request validation failed';
 export const SESSION_MODEL_NOT_SELECTABLE_MESSAGE = '대화에 사용할 수 없는 모델입니다.';
 export const SESSION_GREETING_OUT_OF_RANGE_MESSAGE = '선택한 첫 인사가 이 캐릭터 버전에 없습니다.';
+export const SESSION_MESSAGE_NOT_ON_PATH_MESSAGE = '이 대화의 메시지 목록에 없는 메시지입니다.';
 
 function toSession(record: SessionRecord): Session {
   return {
@@ -82,6 +85,8 @@ function toMessage(record: SessionMessageRecord): SessionMessage {
     content: record.content,
     status: record.status,
     modelProfileId: record.modelProfileId,
+    finishReason: record.finishReason,
+    errorCode: record.errorCode,
     createdAt: record.createdAt.toISOString(),
     editedAt: record.editedAt === null ? null : record.editedAt.toISOString(),
   };
@@ -93,7 +98,7 @@ function fieldValidationError(path: string, message: string): ApiHttpException {
   ]);
 }
 
-function toHttpException(error: SessionCreateError | SessionNotFound): ApiHttpException {
+function toHttpException(error: SessionCreateError | SessionNotFound | MessageNotOnActivePath): ApiHttpException {
   switch (error.kind) {
     case 'not_found':
       return new ApiHttpException(HttpStatus.NOT_FOUND, API_ERROR_CODES.NOT_FOUND, SESSION_NOT_FOUND_MESSAGE);
@@ -106,6 +111,8 @@ function toHttpException(error: SessionCreateError | SessionNotFound): ApiHttpEx
       return fieldValidationError('greetingIndex', SESSION_GREETING_OUT_OF_RANGE_MESSAGE);
     case 'persona_not_found':
       return new ApiHttpException(HttpStatus.NOT_FOUND, API_ERROR_CODES.NOT_FOUND, PERSONA_NOT_FOUND_MESSAGE);
+    case 'before_not_on_path':
+      return fieldValidationError('before', SESSION_MESSAGE_NOT_ON_PATH_MESSAGE);
     default:
       return assertNever(error);
   }
@@ -169,12 +176,16 @@ export class SessionsService {
     }
   }
 
-  async listMessages(id: SessionId): Promise<SessionMessageListResponse> {
-    const result = await this.repository.listActivePath(this.currentUser.get(), id);
+  // 활성 경로의 최신 페이지 (before가 활성 경로에 없으면 400, path before)
+  async listMessages(id: SessionId, query: SessionMessagesQueryInput): Promise<SessionMessageListResponse> {
+    const result = await this.repository.listActivePath(this.currentUser.get(), id, {
+      before: query.before,
+      limit: query.limit,
+    });
     if (!result.ok) {
       throw toHttpException(result.error);
     }
-    return { items: result.value.map(toMessage) };
+    return { items: result.value.items.map(toMessage), nextBefore: result.value.nextBefore };
   }
 
   private requireSelectableModel(id: ModelProfileId): ModelProfileId {

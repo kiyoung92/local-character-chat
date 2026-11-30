@@ -6,6 +6,8 @@ import {
   CreateSessionRequestSchema,
   SESSION_LIST_DEFAULT_LIMIT,
   SESSION_LIST_MAX_LIMIT,
+  SESSION_MESSAGES_DEFAULT_LIMIT,
+  SESSION_MESSAGES_MAX_LIMIT,
   SESSION_MESSAGE_PREVIEW_LENGTH,
   SESSION_TITLE_MAX_LENGTH,
   SessionListQuerySchema,
@@ -30,6 +32,11 @@ describe('상수', () => {
     expect(SESSION_LIST_MAX_LIMIT).toBe(200);
     expect(SESSION_LIST_DEFAULT_LIMIT).toBe(200);
     expect(SESSION_MESSAGE_PREVIEW_LENGTH).toBe(200);
+  });
+
+  it('메시지 페이지: 기본 50, 최대 200 (I6, AC18)', () => {
+    expect(SESSION_MESSAGES_DEFAULT_LIMIT).toBe(50);
+    expect(SESSION_MESSAGES_MAX_LIMIT).toBe(200);
   });
 });
 
@@ -303,19 +310,44 @@ describe('SessionListQuerySchema (limit 파싱)', () => {
   });
 });
 
-describe('SessionMessagesQuerySchema', () => {
-  it('빈 쿼리만 허용한다', () => {
-    expect(SessionMessagesQuerySchema.safeParse({}).success).toBe(true);
+describe('SessionMessagesQuerySchema (AC18)', () => {
+  it('빈 쿼리는 기본 limit 50이고 before는 없다', () => {
+    expect(SessionMessagesQuerySchema.parse({})).toEqual({ limit: 50 });
   });
 
-  it('?before=, ?limit= 등 어떤 키든 거부한다 (I6 예약)', () => {
-    for (const key of ['before', 'limit', 'after']) {
-      expect(SessionMessagesQuerySchema.safeParse({ [key]: '1' }).success, key).toBe(false);
+  it('limit은 1~200의 숫자 문자열만 받는다', () => {
+    expect(SessionMessagesQuerySchema.parse({ limit: '1' })).toEqual({ limit: 1 });
+    expect(SessionMessagesQuerySchema.parse({ limit: '50' })).toEqual({ limit: 50 });
+    expect(SessionMessagesQuerySchema.parse({ limit: '200' })).toEqual({ limit: 200 });
+    for (const limit of ['0', '201', '-1', '1e1', ' 5', '5 ', '1.5', '0x10', '', 'abc', '00001', '99999']) {
+      expect(SessionMessagesQuerySchema.safeParse({ limit }).success, JSON.stringify(limit)).toBe(false);
     }
   });
 
-  it('프로토타입이 없는 빈 객체는 허용한다', () => {
-    expect(SessionMessagesQuerySchema.safeParse(nullPrototypeQuery({})).success).toBe(true);
+  it('반복 키로 생긴 배열이나 숫자 타입 limit은 거부한다', () => {
+    expect(SessionMessagesQuerySchema.safeParse({ limit: ['1', '2'] }).success).toBe(false);
+    expect(SessionMessagesQuerySchema.safeParse({ limit: 5 }).success).toBe(false);
+  });
+
+  it('before는 UUID 문자열만 받는다', () => {
+    const before = uuidv7();
+    expect(SessionMessagesQuerySchema.parse({ before })).toEqual({ before, limit: 50 });
+    expect(SessionMessagesQuerySchema.parse({ before, limit: '10' })).toEqual({ before, limit: 10 });
+    for (const bad of ['x', '2026-01-01', '', '123']) {
+      expect(SessionMessagesQuerySchema.safeParse({ before: bad }).success, bad).toBe(false);
+    }
+    expect(SessionMessagesQuerySchema.safeParse({ before: [before, before] }).success).toBe(false);
+  });
+
+  it('알 수 없는 키는 거부한다 (after 등)', () => {
+    expect(SessionMessagesQuerySchema.safeParse({ after: uuidv7() }).success).toBe(false);
+    expect(SessionMessagesQuerySchema.safeParse({ limit: '5', cursor: 'x' }).success).toBe(false);
+  });
+
+  it('프로토타입이 없는 객체(Fastify 쿼리 파서 결과)도 파싱한다', () => {
+    expect(SessionMessagesQuerySchema.parse(nullPrototypeQuery({}))).toEqual({ limit: 50 });
+    expect(SessionMessagesQuerySchema.parse(nullPrototypeQuery({ limit: '3' }))).toEqual({ limit: 3 });
+    expect(SessionMessagesQuerySchema.safeParse(nullPrototypeQuery({ after: 'x' })).success).toBe(false);
   });
 });
 
@@ -372,10 +404,39 @@ describe('응답 스키마', () => {
       createdAt: now,
       editedAt: null,
     };
-    expect(SessionMessageListResponseSchema.safeParse({ items: [message] }).success).toBe(true);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [message], nextBefore: null }).success).toBe(true);
     expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, role: 'bot' }] }).success).toBe(false);
     expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, status: 'done' }] }).success).toBe(false);
     expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, parentId: 'x' }] }).success).toBe(false);
     expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, editedAt: now }] }).success).toBe(true);
+  });
+
+  it('SessionMessage는 finishReason/errorCode를 검증한다 (누락 시 null, I6a 이전 응답 호환)', () => {
+    const message = {
+      id: uuidv7(),
+      parentId: null,
+      role: 'assistant',
+      content: '응답',
+      status: 'complete',
+      modelProfileId: 'qwen3-8b',
+      createdAt: now,
+      editedAt: null,
+    };
+    const parsed = SessionMessageListResponseSchema.parse({ items: [message] });
+    expect(parsed.items[0]).toMatchObject({ finishReason: null, errorCode: null });
+    expect(parsed.nextBefore).toBeNull();
+
+    const full = (extra: Record<string, unknown>): boolean =>
+      SessionMessageListResponseSchema.safeParse({ items: [{ ...message, ...extra }], nextBefore: null }).success;
+    expect(full({ finishReason: 'stop', errorCode: null })).toBe(true);
+    expect(full({ finishReason: 'length', errorCode: null })).toBe(true);
+    expect(full({ status: 'failed', errorCode: 'timeout' })).toBe(true);
+    expect(full({ finishReason: 'cancelled' })).toBe(false);
+    expect(full({ errorCode: 'unknown' })).toBe(false);
+  });
+
+  it('nextBefore는 메시지 ID 또는 null이다', () => {
+    expect(SessionMessageListResponseSchema.safeParse({ items: [], nextBefore: uuidv7() }).success).toBe(true);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [], nextBefore: 'x' }).success).toBe(false);
   });
 });

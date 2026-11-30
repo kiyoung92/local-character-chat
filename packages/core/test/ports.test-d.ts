@@ -10,8 +10,13 @@ import type {
   EventConsumer,
   GenerationBuffer,
   ImageGenerator,
+  BufferedDoneEvent,
   LlmChatChunk,
+  LlmChatFailure,
+  LlmDoneChunk,
   LlmError,
+  LlmFinishReason,
+  LlmUsage,
   LlmProvider,
   MessageRepository,
   OutboxRelay,
@@ -58,6 +63,25 @@ describe('@lcc/core 포트 타입', () => {
   it('LlmProvider.chat은 AbortSignal을 받고 청크 스트림을 돌려준다', () => {
     expectTypeOf<LlmProvider['chat']>().parameter(1).toEqualTypeOf<AbortSignal>();
     expectTypeOf<LlmProvider['chat']>().returns.toEqualTypeOf<AsyncIterable<LlmChatChunk>>();
+  });
+
+  it('LlmUsage: promptTokens는 null 허용, promptCachedTokens가 추가되었다 (I6)', () => {
+    expectTypeOf<LlmUsage['promptTokens']>().toEqualTypeOf<number | null>();
+    expectTypeOf<LlmUsage['promptCachedTokens']>().toEqualTypeOf<number | null>();
+    expectTypeOf<LlmUsage['completionTokens']>().toEqualTypeOf<number>();
+    expectTypeOf<LlmDoneChunk['usage']>().toEqualTypeOf<LlmUsage>();
+  });
+
+  it('LlmChatFailure는 kind로 판별되는 5종 유니온이다 (I6)', () => {
+    expectTypeOf<LlmChatFailure['kind']>().toEqualTypeOf<
+      'connection' | 'model_not_installed' | 'http_status' | 'invalid_response' | 'stream_error'
+    >();
+    expectTypeOf<Extract<LlmChatFailure, { kind: 'model_not_installed' }>>().toHaveProperty('model');
+    expectTypeOf<Extract<LlmChatFailure, { kind: 'http_status' }>>().toHaveProperty('status');
+  });
+
+  it('BufferedDoneEvent는 finishReason을 가진다 (I6)', () => {
+    expectTypeOf<BufferedDoneEvent['finishReason']>().toEqualTypeOf<LlmFinishReason>();
   });
 
   it('예상된 실패는 Result<T, PortError 계열>로 표현한다', () => {

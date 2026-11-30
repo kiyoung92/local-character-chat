@@ -43,7 +43,9 @@
 | M1 PR2 (I2) 변경 요청 가드 + 페르소나 CRUD (CSRF 방어, `/api/personas`, `/settings` 페르소나 UI, soft delete) | 완료 (병합됨, 이슈 #5 / PR #6) | [기록](features/2026-11-29-m1-mutation-guard-personas.md) |
 | M1 PR3 (I3) 캐릭터 CRUD + 버전 발행 + 편집기 (`/api/characters`, 토큰 추정, 홈 그리드, 편집·상세·삭제 UI) | 완료 (병합됨, 이슈 #7 / PR #8) | [기록](features/2026-11-29-m1-character-crud.md) |
 | M1 PR4 (I4) 세션·모델 선택 (`/api/sessions`, `/api/models`, 새 대화 대화상자, 대화 화면, 홈 "최근 대화") | 완료 (병합됨, 이슈 #9 / PR #10) | [기록](features/2026-11-29-m1-sessions-models.md) |
-| M1 PR5 (I5) 컨텍스트 빌더 (`apps/api/src/chat-context`, 플랫폼 템플릿 ko/en/ja, 예산·제외, `getChatContextSource` 읽기 경로, 활성 경로 CTE 개선) | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-30-m1-context-builder.md) |
+| M1 PR5 (I5) 컨텍스트 빌더 (`apps/api/src/chat-context`, 플랫폼 템플릿 ko/en/ja, 예산·제외, `getChatContextSource` 읽기 경로, 활성 경로 CTE 개선) | 완료 (병합됨, 이슈 #11 / PR #12) | [기록](features/2026-11-30-m1-context-builder.md) |
+| M1 PR6a (I6a) 채팅 스트리밍 백엔드·계약 (`POST /api/sessions/:id/messages`, `GET /api/generations/:id/stream`, Ollama `/api/chat` 어댑터, 마이그레이션 `0004`, 메시지 목록 페이지네이션) | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-30-m1-chat-streaming-api.md) |
+| M1 PR6b (I6b) 채팅 스트리밍 웹 UI (입력창, 스트리밍 표시, 오류·제외 안내, 이전 메시지 더 보기) | 계획 | [기록](features/2026-11-30-m1-chat-streaming-api.md) |
 | M2 분기 (재생성·수정·분기 전환) | 계획 | [데이터 모델](DATA_MODEL.md) |
 | M3 이벤트 (outbox, Kafka, retry/DLQ, TraceWriter, 디버그 패널) | 계획 | [이벤트](design/EVENT_ARCHITECTURE.md) |
 | M4 기억 (청크, 계층 요약, 사실 추출, 하이브리드 검색, GPU 스케줄러) | 계획 | [기억 시스템](design/MEMORY_SYSTEM.md) |
@@ -86,3 +88,20 @@
 | D14 | 캐릭터 정의 3000 토큰 초과 | 경고 + 추정치 표시, 저장은 허용. **I3 확정 (Q6b)**: 추정은 서버의 실제 토크나이저(`@huggingface/tokenizers`, 기본 chat 프로필 `Qwen/Qwen3-8B`)가 계산하며, 파일이 없으면 "(대략적인 추정)"으로 표시되는 휴리스틱으로 대체한다. 세는 대상은 작성자 필드(시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화)뿐이다. ~~플랫폼 규칙·채팅 템플릿은 I5 전까지 제외한다~~ 대체됨 (2026-11-30): **I5 Q6 = B** — 편집기 추정은 영구히 작성자 필드만 센다. 플랫폼 템플릿·채팅 템플릿 오버헤드는 컨텍스트 빌더가 모델 컨텍스트 예산용으로 센다 ([ADR-029](DECISIONS.md), [ADR-034](DECISIONS.md)) |
 | D15 | 플랫폼 규칙 | 언어별 최소·중립 롤플레이 템플릿을 저장소에 커밋. 덮어쓰기 UI 없음 **I5 구현**: `apps/api/src/chat-context/platform-templates.ts`에 ko/en/ja `preamble`(블록 ① 앞), `personaIntro`(블록 ②), `postHistory`(블록 ⑥)를 커밋했다. 안전 정책은 담지 않으며 문구는 소유자가 PR에서 검토한다 (Q5). 전문은 [LLM·모델](design/LLM_AND_MODELS.md#플랫폼-템플릿-i5-d15) |
 | D16 | 홈 | 캐릭터 그리드 + "최근 대화" 목록. **I4 구현**: "최근 대화"는 모든 캐릭터의 최근 20개(`GET /api/sessions?limit=20`)이고 캐릭터 상세에는 그 캐릭터의 모든 대화 목록이 있다 |
+
+### M1 I6 소유자 결정 (2026-11-30)
+
+I6(채팅 스트리밍)의 요구사항 분석에서 나온 질문에 소유자가 모두 권장안(A)으로 답했다. 구현·검증은 I6a(백엔드·계약), 웹 부분(DQ2~DQ5의 UI)은 I6b다. 설계 결정은 [ADR-035](DECISIONS.md), [ADR-036](DECISIONS.md), [ADR-037](DECISIONS.md).
+
+| 번호 | 영역 | 결정 |
+|---|---|---|
+| D-SPLIT | PR 분할 | 두 PR로 나눈다: **I6a** = 백엔드 + 공유 계약(`feature/m1-chat-streaming-api`), **I6b** = 웹 UI. I6a는 보이는 기능이 없고(QA 불필요) I6b에서 QA를 한다. 리뷰 범위를 좁히고 QA를 안정된 API 위에서 한 번만 하기 위함 |
+| DQ1 | 컨텍스트 초과 | **전송을 거부한다**: 422 `CONTEXT_OVERFLOW`, 아무것도 저장하지 않고 LLM을 호출하지 않으며 입력한 텍스트는 그대로 남고 한국어 오류("메시지나 캐릭터 설정이 이 모델에 너무 깁니다…")를 보인다 (I6a 구현) |
+| DQ2 | 미설치 모델 | 세션 모델이 `/api/models`에서 `installed: false`로 알려지면 "보내기"를 비활성화하고 모델 변경 또는 `ollama pull <model>` 안내를 보인다. Ollama가 꺼져 있거나 모르면(`null`) 전송을 허용하고 실패하면 실패 말풍선이 나온다 (UI는 I6b, 서버는 전송 시 설치 여부를 검사하지 않고 생성 중 404를 `model_not_installed`로 처리, I6a 구현. [ADR-033](DECISIONS.md)의 "I6에서 정한다"가 이 결정으로 해소됨) |
+| DQ3 | 메시지 목록 | 최신 50개를 보이고, 맨 위의 "이전 메시지 더 보기" 버튼이 50개씩 더 읽으며 스크롤 위치를 유지하고 `nextBefore`가 `null`이면 숨긴다 (API는 I6a 구현, UI는 I6b) |
+| DQ4 | 입력 키 | 데스크톱은 Enter 전송·Shift+Enter 줄바꿈이며 IME 조합 중(`isComposing`)에는 전송하지 않는다. 터치 기기에서는 Enter가 줄바꿈이고 버튼으로 전송한다 (I6b) |
+| DQ5 | 제외 안내 | D13의 정확한 문구("오래된 대화 일부가 문맥에서 제외되었습니다")를 새 응답 근처에 `role="status"` 텍스트로, **그 응답에만** 보인다. 새로고침이나 다음 전송 뒤에는 보이지 않는다 (I5 Q7과 일치. 서버는 SSE `meta`의 `context.excludedCount`로 전달, I6a 구현, UI는 I6b) |
+
+분석가 기본값 수락: 사용자 메시지는 10,000자 이하이며 NUL·단독 서러게이트는 거부한다(저장은 원문 그대로, trim 없음). 실패한 행에는 부분 텍스트를 남긴다. 스트리밍 중에도 입력창은 편집 가능하고 전송만 막는다. I6은 연결이 끊겨도 생성을 중단하지 않는다 (I7이 유예 후 중단을 추가, [ADR-023](DECISIONS.md)). `finishReason`이 `length`이면 완료로 저장하고 짧은 안내를 보인다.
+
+기존 결정과의 관계 (I6a 구현): **D3** 실패 시 사용자 메시지는 유지하고 실패한 조수 메시지는 `failed` + `error_code` + 부분 내용으로 저장되며 다음 컨텍스트에서 제외된다. **D4** 생성 중 전송은 409 `GENERATION_IN_PROGRESS`. **D13** 제외 안내는 SSE `meta`로 전달된다. **D1** 연결 끊김 유예는 I7 ([ADR-035](DECISIONS.md)). 인수 기준 AC1~AC21은 [기능 기록](features/2026-11-30-m1-chat-streaming-api.md), 웹 AC22~AC36은 I6b에서 검증한다.

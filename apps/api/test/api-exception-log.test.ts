@@ -1,5 +1,5 @@
 import type { LoggerService, NestApplicationOptions } from '@nestjs/common';
-import { Controller, Get, Logger } from '@nestjs/common';
+import { Controller, Get, HttpStatus, Logger } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { ApiExceptionFilter, internalErrorLog } from '../src/common/api-exception.filter.js';
+import { ApiHttpException } from '../src/common/api-http.exception.js';
 
 // 로그 위생 (Logs): 5xx 로그에는 SQL 바인딩 파라미터/사용자 입력/오류 메시지가 없고
 // errName, pgCode, constraint, 스택 프레임만 남는다.
@@ -187,6 +188,11 @@ class ProbeController {
   plainFailure(): never {
     throw new Error(`boom ${USER_INPUT_MARKER}`);
   }
+
+  @Get('shutting-down')
+  shuttingDown(): never {
+    throw new ApiHttpException(HttpStatus.SERVICE_UNAVAILABLE, 'SERVICE_UNAVAILABLE', '서버가 종료되는 중입니다. 잠시 후 다시 시도하세요.');
+  }
 }
 
 interface CapturedCall {
@@ -254,6 +260,18 @@ describe('ApiExceptionFilter 5xx 로그 (HTTP)', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]?.args[0]).toMatchObject({ errName: 'Error' });
     expect(JSON.stringify(calls)).not.toContain(USER_INPUT_MARKER);
+  });
+
+  it('종료 중 거부(503 SERVICE_UNAVAILABLE)는 의도된 응답이라 오류 로그를 남기지 않는다', async () => {
+    Logger.overrideLogger(capturing);
+
+    const response = await app.inject({ method: 'GET', url: '/probe/shutting-down' });
+
+    expect(response.statusCode).toBe(503);
+    expect(JSON.parse(response.body)).toEqual({
+      error: { code: 'SERVICE_UNAVAILABLE', message: '서버가 종료되는 중입니다. 잠시 후 다시 시도하세요.' },
+    });
+    expect(calls.filter((call) => call.level === 'error')).toHaveLength(0);
   });
 
   it('4xx(존재하지 않는 경로)는 오류 로그를 남기지 않는다', async () => {

@@ -2,6 +2,8 @@
 
 최종 수정: 2026-11-30
 
+> **M1 I6a 갱신 (2026-11-30)**: 마이그레이션이 5개(`0000`~`0004`)가 되었다. `0004_chat_streaming`이 `idempotency_keys` 테이블(27번째 테이블), `messages.error_code`, `messages_streaming_idx`, `messages`의 CHECK 4개를 추가했다 (아래 `### 채팅 스트리밍 스키마 (M1 I6a)`, `### 전송 트랜잭션 (M1 I6a)`, `### 메시지 목록 페이지네이션 (M1 I6a)`). 아래 "마이그레이션 4개" 서술은 I2~I5 시점 기준이다.
+>
 > **M1 I2 갱신**: 마이그레이션이 4개(`0000`~`0003`)가 되었다. `0003_personas_soft_delete`가 `personas.deleted_at`, 부분 인덱스, CHECK를 추가했다 (아래 `### 페르소나 soft delete (M1 I2)`). 아래 M0 서술의 "마이그레이션 3개"는 M0 시점 기준이다.
 >
 > **M1 I3 갱신**: 캐릭터 CRUD·버전 발행은 **스키마·마이그레이션 변경이 없다** (아래 `### 캐릭터 버전 발행 (M1 I3)`). 마이그레이션은 여전히 4개(`0000`~`0003`)다.
@@ -15,6 +17,8 @@ erDiagram
   users ||--o{ personas : owns
   users ||--o{ characters : owns
   users ||--o{ chat_sessions : owns
+  users ||--o{ idempotency_keys : owns
+  chat_sessions ||--o{ idempotency_keys : keyed
   characters ||--o{ character_versions : has
   characters ||--o{ lorebook_entries : has
   characters ||--o{ character_assets : has
@@ -55,8 +59,9 @@ chat_sessions(id, owner_id, character_id, character_version_id, persona_id, mode
   greeting_index, last_active_at, created_at, deleted_at)
 messages(id uuid pk UUIDv7, session_id, parent_id, role, content,
   status streaming|complete|cancelled|failed|blocked, model_profile_id, prompt_tokens,
-  completion_tokens, finish_reason, feedback smallint, created_at, edited_at)
-  INDEX(session_id, id), INDEX(parent_id)
+  completion_tokens, finish_reason stop|length (0004 CHECK), error_code (0004, failed 행만), feedback smallint, created_at, edited_at)
+  INDEX(session_id, id), INDEX(parent_id), 부분 INDEX(id) WHERE status='streaming' (0004)
+idempotency_keys(owner_id, key, session_id, request_hash, user_message_id, assistant_message_id, created_at)  -- 0004, PK(owner_id, key), messages FK 없음
 session_summaries(id, session_id, level, start_msg_id, end_msg_id, content, token_count, branch_leaf_id, created_at)
   UNIQUE(session_id, level, start_msg_id, end_msg_id)
 memory_facts(id, session_id, subject, predicate, object, importance smallint, source_msg_ids uuid[],
@@ -121,7 +126,7 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 | `restrict` | blob 참조: `blob_variants.variant_blob_id`, `character_assets.blob_id`, `image_generation_outputs.blob_id`, `character_imports.original_blob_id` |
 
 - 주의: `character_version` 단독 삭제는 `chat_sessions.character_version_id` cascade로 고정된 대화를 지우게 되므로 `0002` 트리거가 막는다 (캐릭터 삭제 cascade 경유만 허용).
-- `messages.parent_id`는 복합 FK `messages_session_parent_fk (session_id, parent_id) → messages(session_id, id) ON DELETE CASCADE`로, 부모는 같은 세션의 메시지만 가능하다 (`messages_session_id_id_uq` UNIQUE(`session_id`,`id`)가 참조 대상). M1 서브트리 삭제는 단일 재귀 `DELETE`로 하고 `active_leaf_id`를 먼저 옮긴다 (깊은 cascade 재귀 위험).
+- `messages.parent_id`는 복합 FK `messages_session_parent_fk (session_id, parent_id) → messages(session_id, id) ON DELETE CASCADE`로, 부모는 같은 세션의 메시지만 가능하다 (`messages_session_id_id_uq` UNIQUE(`session_id`,`id`)가 참조 대상). 메시지 서브트리 삭제는 **M2**(분기·삭제)에서 구현한다. 그때는 단일 재귀 `DELETE`로 하고 `active_leaf_id`를 먼저 옮긴다 (깊은 cascade 재귀 위험). M1에는 이 삭제를 호출하는 곳이 없어 I6a에서 M2로 태그를 옮겼다.
 
 **주요 인덱스/제약 (구현됨, 통합 테스트로 `pg_indexes` 검증)**
 - HNSW(`vector_cosine_ops`): `character_search.embedding`, `memory_chunks.embedding`
@@ -135,7 +140,7 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 **설계 대비 차이/추가**
 - `outbox.created_at`은 설계 §11에 맞춰 **유지**한다 (구현 계획 D8은 "없음"이라 했으나 설계 문서를 따름).
 - 설계에 문자 그대로 없던 추가 컬럼: `lorebook_entries.updated_at`, `pinned_notes.updated_at`, `memory_chunks.created_at`, `character_search.embed_model`. enum 값 집합은 설계가 침묵한 곳(visibility, lorebook position, image generation status)을 구현 시 정함.
-- 설계 §12 `Idempotency-Key` 저장용 테이블은 §11에 없으며 M1의 전방 마이그레이션으로 추가한다. **I2에서는 추가하지 않았고 I6(채팅 스트리밍)로 이동했다.** 메시지 전송이 처음 생기는 PR에서 함께 도입한다.
+- 설계 §12 `Idempotency-Key` 저장용 테이블은 §11에 없었고 M1의 전방 마이그레이션으로 추가하기로 했다. I2에서 I6으로 옮겼으며 **I6a의 `0004_chat_streaming`에서 `idempotency_keys`로 도입되었다** (아래 `### 채팅 스트리밍 스키마 (M1 I6a)`).
 
 **Pool 서버 측 타임아웃 (M0 보강, `packages/db/src/client.ts`)**: 앱 풀 기본 `statement_timeout` 30초, `idle_in_transaction_session_timeout` 60초. 0이면 pg가 시작 파라미터를 보내지 않으므로 `options`로 명시적 `-c ...=0`을 보낸다 (migrate CLI는 0/0). 음수·비정수는 `RangeError`. 클라이언트별 `'error'` 리스너가 있어 서버 측 연결 종료(25P03 등)로 프로세스가 죽지 않는다. 알려진 한계: `DATABASE_URL` 쿼리 파라미터가 풀 설정을 덮어쓸 수 있다 ([프로젝트 현황](PROJECT_STATUS.md)).
 
@@ -204,7 +209,7 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - ~~`CYCLE id SET is_cycle USING visited` 절로 손상된 순환을 끊고 `NOT is_cycle`만 남긴다~~ 대체됨 (2026-11-30, I5 DB 리뷰 DB-1 MEDIUM): `CYCLE ... USING visited`는 모든 재귀 행에 조상 ID 배열을 저장하고 결과를 `ORDER BY depth DESC`를 위해 물질화하므로 시간·메모리가 O(n²)다 (로컬 PG 16, 내용 200자 사슬: 2,000개 약 223 ms / 약 77 MB 임시, 10,000개 약 5.6~9.8 s / 임시 약 1.9 GB).
 - 현재: `bound AS MATERIALIZED (SELECT count(*) FROM messages WHERE session_id = ?)`로 세션의 메시지 수를 한 번만 세고, 재귀 항에 `WHERE path.depth + 1 < bound.message_count`를 둔다 (단순 경로는 세션의 메시지 수보다 길 수 없으므로 항상 끝난다). 손상된 순환이 있으면 같은 메시지가 여러 depth로 나오므로 `first_visit`(`DISTINCT ON (id) ... ORDER BY id, depth`)로 메시지마다 가장 작은 depth만 남긴 뒤 `ORDER BY depth DESC`로 정렬한다 (`CYCLE`과 같은 결과: 각 메시지를 한 번씩). 측정: 2,000개 사슬 229 ms → 8.6 ms, 10,000개 사슬 5,602 ms / 임시 약 1.9 GB → 62 ms / 임시 약 20 MB, 결과 md5 동일, 손상된 순환은 같은 5행. 기존 순환 테스트는 그대로 통과한다 (제목만 "CYCLE 절" 표현을 바꿈).
 
-**알려진 한계·선택적 제약 (후속, [프로젝트 현황](PROJECT_STATUS.md#i4-후속-작업-i4-리뷰qa에서-도출))**: `greeting_index >= 0` CHECK 없음(API에서만 0~20 검증), `chat_sessions.active_leaf_id`가 같은 세션의 메시지인지 DB가 보장하지 않음(복합 FK `(id, active_leaf_id)` → `messages(session_id, id)` 검토), 캐릭터별 목록용 부분 인덱스 없음. 메시지 경로는 I6 페이지네이션 전까지 상한이 없다.
+**알려진 한계·선택적 제약 (후속, [프로젝트 현황](PROJECT_STATUS.md#i4-후속-작업-i4-리뷰qa에서-도출))**: `greeting_index >= 0` CHECK 없음(API에서만 0~20 검증), `chat_sessions.active_leaf_id`가 같은 세션의 메시지인지 DB가 보장하지 않음(복합 FK `(id, active_leaf_id)` → `messages(session_id, id)` 검토), 캐릭터별 목록용 부분 인덱스 없음. 메시지 경로의 페이지네이션은 I6a에서 도입되었다 (`GET /api/sessions/:id/messages`, 아래 `### 메시지 목록 페이지네이션 (M1 I6a)`). 단 컨텍스트 읽기용 `selectActivePath`는 여전히 전체 경로다.
 
 ### 채팅 컨텍스트 읽기 (M1 I5)
 
@@ -215,7 +220,63 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - **읽기 시 검증**: `character_versions.lang`은 DB CHECK가 없는 text 열이므로([ADR-027](DECISIONS.md)) `CharacterLangSchema.parse`로, `example_dialogs`(jsonb)는 `z.array(z.string()).readonly()`로 다시 검증한다. 값이 잘못되면 `ZodError`를 던진다 (`not_found`가 아님). 통합 테스트: 손상된 `example_dialogs` 5종과 `lang` 3종은 새 버전 행을 넣고 세션을 가리키게 한 뒤 거부를 확인하고, 유효한 대조군과 풀 정리를 확인한다.
 - **(b) 활성 경로**: `active_leaf_id`가 있으면 위 `selectActivePath`로 같은 스냅샷에서 읽는다. 결과는 `listActivePath`와 같다. **상한이 없다** (경로 전체).
 - **비용**: 측정(로컬 PG, 통합 테스트): 10,000개 사슬에서 `listActivePath`와 `getChatContextSource` 모두 3000 ms 미만 단언 통과. 알려진 한계: 재귀 항이 전체 행(내용 포함)을 들고 다니고 `count(*)`가 세션의 모든 메시지를 훑는다 (DB 재검토 LOW). 최신순 키셋·제한 읽기와 ID만 재귀하는 방식은 M2/M4 후속이다 ([프로젝트 현황](PROJECT_STATUS.md#i5-후속-작업-i5-리뷰에서-도출)).
-- **주의(I6)**: 읽은 활성 경로는 스냅샷이므로 호출 시점과 추가 시점 사이에 낡을 수 있다. I6은 새 메시지를 붙이는 시점에 리프를 다시 검증해야 한다.
+- **주의(I6) → I6a에서 구현됨**: 읽은 활성 경로는 스냅샷이므로 호출 시점과 추가 시점 사이에 낡을 수 있다. 전송 트랜잭션이 세션 행을 잠근 뒤 `active_leaf_id`와 `model_profile_id`를 컨텍스트 스냅샷의 값(`ChatContextSourceRecord.activeLeafId`)과 비교해 다르면 `leaf_changed`(409)로 거부한다 (`### 전송 트랜잭션 (M1 I6a)`). 컨텍스트 읽기 경로는 여전히 경로 전체를 읽는다 (상한 없음, M2/M4 후속).
+
+### 채팅 스트리밍 스키마 (M1 I6a)
+
+마이그레이션 `0004_chat_streaming` (drizzle-kit 생성, 직접 수정 없음, **expand 전용**: DROP 없음). 스키마 원본은 `packages/db/src/schema/chat.ts`. 결정 배경은 [ADR-035](DECISIONS.md), [ADR-036](DECISIONS.md).
+
+- **`idempotency_keys`** (새 테이블, 27번째):
+  - 컬럼: `owner_id uuid NOT NULL` → `users.id` ON DELETE CASCADE, `key text NOT NULL`, `session_id uuid NOT NULL` → `chat_sessions.id` ON DELETE CASCADE, `request_hash text NOT NULL`, `user_message_id uuid NOT NULL`, `assistant_message_id uuid NOT NULL`, `created_at timestamptz NOT NULL DEFAULT now()`.
+  - PK `idempotency_keys_pk (owner_id, key)`: 유니크 `(owner_id, key)`이며 선두 컬럼이 users FK cascade를 받친다.
+  - CHECK `idempotency_keys_key_check`: `char_length(key) BETWEEN 8 AND 128`. CHECK `idempotency_keys_request_hash_check`: 소문자 sha256 hex(64자).
+  - 인덱스 `idempotency_keys_session_id_idx (session_id)`: 세션 FK cascade용.
+  - **`messages`로의 FK는 없다**: 행을 메시지보다 먼저 같은 트랜잭션에서 넣으므로 즉시 검사 FK가 실패한다. id는 구성상 일치한다. M2의 메시지 물리 삭제 때 오래된 id가 남을 수 있어(재전송 응답의 id로 스트림이 404, 웹이 목록을 새로 읽음) M2에서 재검토한다.
+  - `request_hash = sha256hex(JSON.stringify(['send-message:v1', sessionId, content]))` (앱이 계산). 키 값 자체는 로그에 남기지 않는다.
+  - TTL·정리가 없다 (M1). 세션·사용자 **물리** 삭제 때만 cascade되고 soft delete된 세션의 행은 남는다. 정리 작업은 후속 ([프로젝트 현황](PROJECT_STATUS.md#i6a-후속-작업)).
+- **`messages.error_code text`** (nullable): 실패 사유가 새로고침 뒤에도 남도록 한다. 값은 `GENERATION_ERROR_CODES` 5종(`ollama_unavailable`, `model_not_installed`, `timeout`, `interrupted`, `internal`).
+  - CHECK `messages_error_code_check`: 값이 위 5종 중 하나 (NULL 허용).
+  - CHECK `messages_error_code_status_check`: `error_code IS NULL OR status = 'failed'`.
+- **`messages.finish_reason`에 CHECK 추가** (컬럼은 M0부터 있었고 CHECK가 없었다. I6a DB 리뷰 DB-1):
+  - CHECK `messages_finish_reason_check`: `finish_reason IN ('stop', 'length')` (NULL 허용).
+  - CHECK `messages_finish_reason_status_check`: `finish_reason IS NULL OR status = 'complete'`. **I7이 `cancelled` 부분 저장에 `finish_reason`을 쓰려면 이 CHECK를 완화해야 한다** ([프로젝트 현황](PROJECT_STATUS.md#i6a-후속-작업)).
+  - 이유: 읽기 경로가 `finish_reason`을 zod로 엄격 검증하므로 범위 밖 값 하나가 그 세션의 `GET messages`와 `POST send`를 500으로 만들 수 있었다.
+- **부분 인덱스 `messages_streaming_idx (id) WHERE status = 'streaming'`**: 부팅 스윕(`UPDATE ... WHERE status = 'streaming'`)이 전체 `messages`를 훑지 않게 한다. 통합 테스트가 계획에서 이 인덱스가 쓰이는지 확인한다. 부수 효과: `streaming` → `complete` UPDATE가 HOT 업데이트 대상에서 빠진다 (무시할 수준).
+- **미리보기**: `lastMessagePreview`는 `nullif(left(content, 200), '')`가 되었다. 비어 있는 `streaming`/`failed` 리프는 미리보기 줄이 없다 (`null`).
+
+**라이브 데이터 전략**: `ADD COLUMN`(NULL 허용, 기본값 없음)은 메타데이터만 바꾼다. CHECK 4개는 `ACCESS EXCLUSIVE` 아래에서 기존 행을 훑어 검증하며 기존 모든 행은 `error_code` NULL이고 `finish_reason`은 `complete` 행에만 `stop`/`length`(또는 NULL)이어야 한다. 부분 인덱스는 트랜잭션 안에서 만들어져 쓰기를 막는다. 측정(DB 리뷰): 메시지 21만 건에서 약 0.23초. 로컬 규모에서 문제 없다. **`make migrate`는 api를 중지한 상태에서 실행한다** ([로컬 실행 가이드](design/RUNBOOK.md)). 기존 데이터가 있는 DB에 `0004`를 적용하는 업그레이드 통합 테스트(`migrations-upgrade.int.test.ts`)가 `complete`/`failed`/`streaming` 행이 변하지 않고 CHECK 6개가 모두 `convalidated = true`임을 확인한다.
+
+**앱 롤백**: expand 전용이므로 이전 앱 버전은 `0004` 스키마에서 그대로 동작한다 (`error_code`를 쓰지 않고 새 테이블은 쓰이지 않음). 앱 롤백에 스키마 롤백은 필요 없다.
+
+### 전송 트랜잭션 (M1 I6a)
+
+`ChatRepository.sendMessage` (`packages/db/src/repositories/chat.ts`, `READ COMMITTED`, drizzle 빌더). **잠금 순서는 항상 `chat_sessions` 행 → `messages` 행(낡은 리프) → `idempotency_keys` 유니크 항목 → 새 `messages` 행**이며 이 순서를 어기는 경로가 없어 데드락(40P01)이 없다. 러너의 완료·실패 쓰기는 자기 메시지 행만 잠그고 세션 `PATCH`/`DELETE`는 세션 행만 잠근다.
+
+1. **세션 행 잠금**: `SELECT active_leaf_id, model_profile_id FROM chat_sessions WHERE id AND owner_id AND deleted_at IS NULL AND EXISTS(활성 캐릭터) FOR NO KEY UPDATE`. 0행이면 `not_found`. 같은 세션의 다른 전송·수정·삭제와 직렬화된다.
+2. **멱등 키 조회**(새 문장 = 새 스냅샷): `SELECT session_id, request_hash, user_message_id, assistant_message_id FROM idempotency_keys WHERE owner_id AND key`. 같은 세션·같은 해시면 `replayed`, 아니면 `key_reused` (쓰기 없음).
+3. **리프 상태**(리프가 있을 때): `SELECT id, status FROM messages WHERE id = $leaf AND session_id`. `streaming`이고 `isGenerationLive(leaf)`면 `generation_in_progress`. `streaming`인데 살아 있는 생성이 없으면 정리 `UPDATE messages SET status='failed', error_code='interrupted' WHERE id AND session_id AND status='streaming'`.
+4. **재검증**: 잠금 아래의 `active_leaf_id`/`model_profile_id`가 컨텍스트 스냅샷의 기대값과 다르면 `leaf_changed`를 `Result`로 돌려준다 (트랜잭션은 커밋되며 쓰일 수 있는 것은 위 3의 정리뿐). 낡은 부모 아래 삽입이 없다.
+5. **키 선점**: `INSERT INTO idempotency_keys ... ON CONFLICT (owner_id, key) DO NOTHING RETURNING key`. 0행이면(다른 세션의 같은 키가 방금 커밋) 2를 다시 읽어 `replayed` 또는 `key_reused`.
+6. **쓰기**: 사용자 메시지(`user`, `complete`, 부모 = 리프 또는 NULL, `model_profile_id` NULL) → 조수 메시지(`assistant`, `streaming`, `''`, 부모 = 사용자 메시지, `model_profile_id` = 기대 모델) → `UPDATE chat_sessions SET active_leaf_id = $assistant, last_active_at = now()`. 반환 `created`.
+
+동시성 결과: 같은 키 20개 동시 → 행 한 벌(`created` 1 + `replayed` 19). 다른 키 둘 → `created` + `generation_in_progress`. 같은 키·다른 세션 → 직렬화 후 하나만 `created`, 나머지 `key_reused`. 5xx·40P01 없음 (통합 테스트가 확인). `registry.reserve(assistantMessageId)`가 트랜잭션 **전에** 호출되어, 방금 커밋된 `streaming` 리프를 다른 요청이 죽은 행으로 오판하지 않는다.
+
+**완료**: `UPDATE messages SET status='complete', content, prompt_tokens, completion_tokens, finish_reason WHERE id AND session_id AND status='streaming' RETURNING id` (세션 잠금 없음, `status='streaming'` 조건으로 스윕된 행을 되살리지 않음). **실패**: `UPDATE messages SET status='failed', content = <부분>, error_code WHERE id AND session_id AND status='streaming'`. 부분 내용 저장이 실패하면 내용 `''`로 한 번 더 시도한다 (행이 `streaming`으로 남지 않게). 제공자가 낸 NUL은 러너가 **제거**하여 스트림 텍스트와 DB `content`가 같다 (PostgreSQL text는 NUL을 저장하지 못한다).
+
+**부팅 스윕**: `UPDATE messages SET status='failed', error_code='interrupted' WHERE status='streaming'` (`messages_streaming_idx` 사용, listen 전, `rowCount`를 `{count}`로 로그). DB 오류는 치명적이지 않다.
+
+**한계**: 토큰은 메모리에만 있으므로 충돌 시 부분 응답은 사라지고 행은 빈 내용의 `failed`/`interrupted`가 된다. `idempotency_keys`와 메시지 사이에 FK가 없다 (위).
+
+### 메시지 목록 페이지네이션 (M1 I6a)
+
+`SessionRepository.listActivePath(owner, id, { before?, limit })` → `Result<{ items, nextBefore }, SessionNotFound | MessageNotOnActivePath>`. 하나의 `REPEATABLE READ` 읽기 전용 트랜잭션이다 (I5의 `getChatContextSource`와 같은 격리 방식).
+
+- (a) 보이는 세션의 `active_leaf_id`를 읽는다 (기존 조인). 세션이 없으면 `not_found`, 리프가 NULL이면 빈 페이지(`before`가 주어졌으면 `before_not_on_path`).
+- (b) `before`가 있을 때만 `locateOnActivePath`: 리프에서 `before`까지 **id·parent_id만** 걷는 재귀 CTE로 활성 경로 위에 있는지 확인한다. `bound`(`MATERIALIZED`, 세션 메시지 수 `count(*)`)로 손상된 순환을 끊고 `WHERE locate.id <> $before AND depth + 1 < n`으로 `before`에서 멈춘다. 0행이면 `before_not_on_path`(400), `before`의 부모가 NULL이면 빈 페이지, 아니면 시작점 = `before.parent_id`.
+- (c) `selectPathPage`: 시작점(리프 또는 `before.parent_id`)에서 `parent_id`를 따라 **`WHERE page.depth < $limit`로 최대 `limit + 1`행**만 걷는다 (`count(*)` 없음). `first_visit`(`DISTINCT ON (id) ... ORDER BY id, depth`)로 손상 순환의 중복을 거르고 `depth ASC`(최신부터)로 정렬한다.
+- 앱 쪽: `rows.length > limit`이면 `items = rows.slice(0, limit).reverse()`, `nextBefore = items[0].id`. 아니면 `items = rows.reverse()`, `nextBefore = null`.
+- **비용**: 기본 페이지는 O(limit). `before`가 있으면 확인 단계가 리프에서 `before`까지의 **거리 O(distance)**다 (클라이언트가 이미 읽어 온 메시지 수 이내). 측정: 10,000개 사슬에서 가장 깊은 `before`가 약 38 ms (DB 리뷰), 50쪽 전체 커서 순회에서 각 쪽 3000 ms 미만 단언 통과. **100,000개 메시지 규모를 넘으면 재검토**한다 (깊이 컬럼 도입 또는 선형 세션에서 검증 생략, [프로젝트 현황](PROJECT_STATUS.md#i6a-후속-작업)). 테스트가 SQL 텍스트에 `count(*)`가 (`before` 없을 때) 없고 (`before` 있을 때) 하나만 있음을 확인한다.
+- `selectActivePath`(전체 경로, `getChatContextSource` 전용)는 그대로이며 `finish_reason`, `error_code` 컬럼만 늘었다.
 
 ### 로컬 DB 리셋 (M0 보강 이후 1회 필요)
 
@@ -227,6 +288,7 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 - **앱은 부팅 시 자동 마이그레이션하지 않는다**. `make migrate`(`runMigrations`)만 적용한다.
 - **`0001` 재생성 정책 종료 (M1 I2)**: `0003`부터 전방 전용(forward-only)이다. 이미 적용된 마이그레이션은 수정·재생성하지 않는다 ([ADR-019](DECISIONS.md) 종료).
 - **`0003` 수동 롤백 메모**: Drizzle에는 down이 없다. 수동으로 되돌리려면 CHECK `personas_deleted_not_default_check`와 인덱스 `personas_owner_created_idx`를 삭제하고 `deleted_at` 컬럼을 삭제한다. 단, 컬럼을 삭제하면 soft delete된 페르소나가 **되살아난다 (모두 `is_default=false`인 비기본 페르소나로)**. 필요하면 먼저 `DELETE FROM personas WHERE deleted_at IS NOT NULL`로 정리한다. soft delete 때 `NULL`로 바뀐 `chat_sessions.persona_id`는 복구되지 않는다.
+- **`0004` 수동 롤백 메모 (M1 I6a)**: Drizzle에는 down이 없고 앱 롤백에는 필요 없다. 수동으로 되돌리려면 (앱을 멈춘 뒤) 다음 객체를 전부 삭제한다: `DROP TABLE idempotency_keys`(PK·CHECK 2개·FK 2개·`idempotency_keys_session_id_idx` 포함), `messages`의 CHECK `messages_finish_reason_check`, `messages_finish_reason_status_check`, `messages_error_code_check`, `messages_error_code_status_check`, 인덱스 `messages_streaming_idx`, 컬럼 `messages.error_code`. 되돌리면 실패 사유(`error_code`)와 멱등 키 기록이 사라져 같은 키 재전송이 새 전송으로 처리된다. `finish_reason` 값은 지우지 않으므로 CHECK만 없어진다.
 - **drift 검사**: `make db-drift`가 임시 복사본에서 `drizzle-kit check`와 `generate </dev/null`을 실행해 스키마(dist)와 커밋된 마이그레이션이 어긋나면 실패한다.
 - **생성 절차**: `drizzle-kit generate`는 빌드된 JS(`dist/schema/index.js`)를 읽는다 (`drizzle.config.ts`의 `schema`). 따라서 `pnpm build` 후 실행. 확장은 `--custom`으로 먼저. 생성된 SQL을 직접 고치지 말고 스키마를 고쳐 재생성(스냅샷 일치).
 - **라이브 데이터 마이그레이션**은 expand → migrate → contract 순서로 한다.
@@ -242,5 +304,6 @@ character_imports(id, character_id, original_blob_id, spec, created_at)
 | 2026-11-29 | `packages/db/migrations/0001_init.sql` | 26개 테이블, FK(`ALTER TABLE`로 후행), CHECK 기반 enum, HNSW/GIN/부분/유니크 인덱스 일체. **M0 보강에서 재생성됨** (FK 지원 인덱스, `messages_session_id_id_uq` + 복합 FK `messages_session_parent_fk`, `blob_variants_distinct_check`). 초기 M0 시점 버전과 다르므로 기존 볼륨은 리셋 필요 | 불가 (동일) |
 | 2026-11-29 | `packages/db/migrations/0002_character_versions_guard.sql` | 커스텀: `character_versions` BEFORE UPDATE OR DELETE 가드 트리거(`public.character_versions_guard()`). UPDATE와 단독 DELETE는 SQLSTATE `23000`으로 거부, 캐릭터 삭제 cascade는 허용 | 가능 (`DROP TRIGGER`/`DROP FUNCTION`을 전방 마이그레이션으로 실행. Drizzle down은 없음) |
 | 2026-11-29 | `packages/db/migrations/0003_personas_soft_delete.sql` | `personas.deleted_at` 컬럼, 부분 인덱스 `personas_owner_created_idx (owner_id, created_at, id) WHERE deleted_at IS NULL`, CHECK `personas_deleted_not_default_check`. `personas_owner_default_uq`는 유지. drizzle-kit 생성 (직접 수정 없음) | 부분 가능 (수동 롤백 가능하나 soft delete된 페르소나가 비기본으로 되살아남. Drizzle down은 없음, 위 롤백 메모 참고) |
+| 2026-11-30 | `packages/db/migrations/0004_chat_streaming.sql` | `idempotency_keys` 테이블(PK `(owner_id, key)`, CHECK 2개, FK 2개 cascade, `idempotency_keys_session_id_idx`), `messages.error_code` 컬럼, `messages`의 CHECK 4개(`messages_error_code_check`, `messages_error_code_status_check`, `messages_finish_reason_check`, `messages_finish_reason_status_check`), 부분 인덱스 `messages_streaming_idx`. drizzle-kit 생성 (직접 수정 없음), expand 전용 | 부분 가능 (수동 롤백 가능하나 실패 사유·멱등 키 기록이 사라짐. Drizzle down은 없음, 위 `0004` 롤백 메모 참고) |
 
-M1 I3(캐릭터 CRUD), M1 I4(세션·모델), M1 I5(컨텍스트 빌더)는 마이그레이션을 추가하지 않았다 (위 `### 캐릭터 버전 발행 (M1 I3)`, `### 세션 생성·조회 (M1 I4)`, `### 채팅 컨텍스트 읽기 (M1 I5)`).
+M1 I6a(채팅 스트리밍)는 `0004`를 추가했다. M1 I3(캐릭터 CRUD), M1 I4(세션·모델), M1 I5(컨텍스트 빌더)는 마이그레이션을 추가하지 않았다 (위 `### 캐릭터 버전 발행 (M1 I3)`, `### 세션 생성·조회 (M1 I4)`, `### 채팅 컨텍스트 읽기 (M1 I5)`).

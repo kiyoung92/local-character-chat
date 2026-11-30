@@ -69,14 +69,15 @@ function readSql(tag: string): string {
 describe('마이그레이션 저널', () => {
   const entries = readJournal();
 
-  it('0000~0003 네 건이 순서대로 있고 idx가 0부터 이어진다', () => {
+  it('0000~0004 다섯 건이 순서대로 있고 idx가 0부터 이어진다', () => {
     expect(entries.map((entry) => entry.tag)).toEqual([
       '0000_extensions',
       '0001_init',
       '0002_character_versions_guard',
       '0003_personas_soft_delete',
+      '0004_chat_streaming',
     ]);
-    expect(entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3]);
+    expect(entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('when(생성 시각)은 엄격히 증가한다 (drizzle은 when 순서로 적용 여부를 판단한다)', () => {
@@ -122,12 +123,111 @@ describe('마이그레이션 스냅샷', () => {
     );
   });
 
-  it('0001 스냅샷에는 characters_current_version_id_idx가 있고 0002, 0003 스냅샷에도 그대로 유지된다', () => {
-    for (const prefix of ['0001', '0002', '0003']) {
+  it('0001 스냅샷에는 characters_current_version_id_idx가 있고 0002~0004 스냅샷에도 그대로 유지된다', () => {
+    for (const prefix of ['0001', '0002', '0003', '0004']) {
       const snapshot = readJson(path.join(META_DIR, `${prefix}_snapshot.json`));
       const serialized = JSON.stringify(snapshot);
       expect(serialized, prefix).toContain('characters_current_version_id_idx');
     }
+  });
+});
+
+const ChatStreamingSnapshotSchema = z.object({
+  tables: z.record(
+    z.string(),
+    z.object({
+      columns: z.record(z.string(), z.object({ type: z.string(), notNull: z.boolean() })),
+      indexes: z.record(z.string(), z.object({ isUnique: z.boolean(), where: z.string().optional() })),
+      foreignKeys: z.record(
+        z.string(),
+        z.object({ tableTo: z.string(), columnsFrom: z.array(z.string()), onDelete: z.string().optional() }),
+      ),
+      compositePrimaryKeys: z.record(z.string(), z.object({ columns: z.array(z.string()) })),
+      checkConstraints: z.record(z.string(), z.object({ value: z.string() })),
+    }),
+  ),
+});
+
+describe('0004_chat_streaming (I6, AC19)', () => {
+  const snapshot = ChatStreamingSnapshotSchema.parse(readJson(path.join(META_DIR, '0004_snapshot.json')));
+  const idempotency = snapshot.tables['public.idempotency_keys'];
+  const messages = snapshot.tables['public.messages'];
+
+  it('스냅샷에 idempotency_keys가 있고 컬럼 7개, 모두 NOT NULL', () => {
+    expect(Object.keys(idempotency?.columns ?? {}).sort()).toEqual([
+      'assistant_message_id',
+      'created_at',
+      'key',
+      'owner_id',
+      'request_hash',
+      'session_id',
+      'user_message_id',
+    ]);
+    for (const [name, column] of Object.entries(idempotency?.columns ?? {})) {
+      expect(column.notNull, name).toBe(true);
+    }
+  });
+
+  it('(owner_id, key) 복합 기본키와 세션 인덱스, 두 개의 cascade FK가 있고 messages FK는 없다', () => {
+    expect(idempotency?.compositePrimaryKeys['idempotency_keys_pk']?.columns).toEqual(['owner_id', 'key']);
+    expect(Object.keys(idempotency?.indexes ?? {})).toEqual(['idempotency_keys_session_id_idx']);
+    const foreignKeys = Object.values(idempotency?.foreignKeys ?? {});
+    expect(foreignKeys.map((foreignKey) => foreignKey.tableTo).sort()).toEqual(['chat_sessions', 'users']);
+    for (const foreignKey of foreignKeys) {
+      expect(foreignKey.onDelete).toBe('cascade');
+    }
+  });
+
+  it('idempotency_keys CHECK: 키 길이 8~128, 요청 해시는 소문자 sha256 hex', () => {
+    expect(idempotency?.checkConstraints['idempotency_keys_key_check']?.value).toBe(
+      'char_length("idempotency_keys"."key") BETWEEN 8 AND 128',
+    );
+    expect(idempotency?.checkConstraints['idempotency_keys_request_hash_check']?.value).toBe(
+      '"idempotency_keys"."request_hash" ~ \'^[0-9a-f]{64}$\'',
+    );
+  });
+
+  it('messages.error_code는 null 허용 text이고 CHECK 두 개와 streaming 부분 인덱스가 있다', () => {
+    expect(messages?.columns['error_code']).toEqual(expect.objectContaining({ type: 'text', notNull: false }));
+    expect(messages?.checkConstraints['messages_error_code_check']?.value).toBe(
+      '"messages"."error_code" IN (\'ollama_unavailable\', \'model_not_installed\', \'timeout\', \'interrupted\', \'internal\')',
+    );
+    expect(messages?.checkConstraints['messages_error_code_status_check']?.value).toBe(
+      '"messages"."error_code" IS NULL OR "messages"."status" = \'failed\'',
+    );
+    expect(messages?.indexes['messages_streaming_idx']).toMatchObject({
+      isUnique: false,
+      where: '"messages"."status" = \'streaming\'',
+    });
+  });
+
+  it('messages.finish_reason: 값 CHECK(stop/length)와 complete 상태 CHECK가 스냅샷과 SQL에 있다 (DB-1)', async () => {
+    expect(messages?.checkConstraints['messages_finish_reason_check']?.value).toBe('"messages"."finish_reason" IN (\'stop\', \'length\')');
+    expect(messages?.checkConstraints['messages_finish_reason_status_check']?.value).toBe(
+      '"messages"."finish_reason" IS NULL OR "messages"."status" = \'complete\'',
+    );
+    const { FINISH_REASONS } = await import('@lcc/shared');
+    const sql = readSql('0004_chat_streaming');
+    const list = FINISH_REASONS.map((reason) => `'${reason}'`).join(', ');
+    expect(sql).toContain(`CHECK ("messages"."finish_reason" IN (${list}))`);
+    expect(sql).toContain('CHECK ("messages"."finish_reason" IS NULL OR "messages"."status" = \'complete\')');
+  });
+
+  it('SQL은 추가만 한다 (DROP/RENAME/TRUNCATE/DELETE/UPDATE 없음, expand-only)', () => {
+    const sql = readSql('0004_chat_streaming');
+    for (const forbidden of [/\bDROP\b/i, /\bRENAME\b/i, /\bTRUNCATE\b/i, /\bDELETE FROM\b/i, /^\s*UPDATE\s+"/im]) {
+      expect(sql, String(forbidden)).not.toMatch(forbidden);
+    }
+    expect(sql).toContain('CREATE TABLE "idempotency_keys"');
+    expect(sql).toContain('ALTER TABLE "messages" ADD COLUMN "error_code" text;');
+    expect(sql).toContain('CREATE INDEX "messages_streaming_idx" ON "messages" USING btree ("id") WHERE "messages"."status" = \'streaming\'');
+  });
+
+  it('error_code CHECK의 값 목록이 공유 상수(GENERATION_ERROR_CODES)와 같다', async () => {
+    const { GENERATION_ERROR_CODES } = await import('@lcc/shared');
+    const sql = readSql('0004_chat_streaming');
+    const list = GENERATION_ERROR_CODES.map((code) => `'${code}'`).join(', ');
+    expect(sql).toContain(`CHECK ("messages"."error_code" IN (${list}))`);
   });
 });
 

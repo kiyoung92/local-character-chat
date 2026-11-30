@@ -2,6 +2,8 @@
 
 최종 수정: 2026-11-30
 
+> **M1 I6a(2026-11-30)**: 채팅 스트리밍 백엔드(`POST` 전송, SSE 구독, 인메모리 버퍼·러너)가 구현되었다 (아래 "채팅 1턴 흐름"). 웹 UI는 I6b다.
+>
 > M0(2026-11-29)에서 구현된 부분: 모노레포·패키지 구조, 인프라(compose), DB 스키마·마이그레이션, 설정 로더, api(`GET /api/health`), worker 골격, web 상태 페이지(M1 PR1에서 `/status` 라우트로 이동, 앱 셸·라우터 추가), 포트 인터페이스와 Fake. 그 외(채팅 흐름, GPU 스케줄러, 안전 정책, 이벤트 소비 등)는 **합의된 설계이며 아직 구현되지 않았다**. 각 절에 구현 여부를 표기한다.
 
 ## 시스템 구성도
@@ -79,45 +81,56 @@ ESLint `no-restricted-imports`로 강제한다. `shared`·`core`는 `node:*`, `@
 
 ## 요청 및 데이터 흐름
 
-### 채팅 1턴 흐름 (M1 이후 구현 예정)
+### 채팅 1턴 흐름 (M1 I6a 구현됨, 웹 UI는 I6b)
+
+**생성은 `POST`에서 시작한다.** `GET /api/generations/:id/stream`은 이미 시작된 생성의 인메모리 버퍼를 구독만 한다 ([ADR-035](DECISIONS.md)). 이전 문서의 "`GET /stream`에서 생성 시작" 서술은 대체되었다.
 
 ```mermaid
 sequenceDiagram
   participant C as Client
-  participant A as api
+  participant A as api (ChatService / GenerationRunner)
   participant DB as Postgres
+  participant B as 인메모리 GenerationBuffer
   participant O as Ollama
   C->>A: POST /api/sessions/:id/messages (Idempotency-Key)
-  A->>A: Safety.input
-  A->>DB: [tx] 유저 메시지 + AI 메시지(streaming) + outbox
-  A-->>C: { generationId }
+  A->>DB: 컨텍스트 읽기 (getChatContextSource, RR 읽기 전용)
+  A->>A: buildChatContext (순수 함수)
+  A->>DB: [send tx] 세션 행 잠금, idempotency_keys, 사용자 메시지(complete), 조수 메시지(streaming), active_leaf_id, last_active_at
+  A->>B: open(generationId, meta)
+  A-->>C: 202 { generationId, userMessageId, assistantMessageId }
+  A->>O: POST /api/chat stream (runner, 자체 AbortController)
   C->>A: GET /api/generations/:id/stream (SSE)
-  A->>A: foreground lease 획득
-  A->>A: ContextBuilder (활성 경로, 기억 검색, 리랭크, 조립, 예산 검증)
-  A->>O: /api/chat stream (AbortController)
-  O-->>A: 토큰
-  A-->>C: GenerationBuffer -> SSE (meta, token x N, done|blocked|error)
-  A->>A: Safety.output (문장 경계)
-  A->>DB: [tx] AI 메시지 완료 + outbox(chat.message.created, llm.call.completed)
-  A->>A: lease 해제
+  A->>B: 구독 (offset 0부터 재생 후 실시간)
+  B-->>C: meta, token x N
+  O-->>A: NDJSON 토큰
+  A->>B: append(token)
+  A->>DB: [complete tx] 조수 메시지 content/status/tokens/finish_reason
+  A->>B: complete(done)
+  B-->>C: done (저장 후 전송)
 ```
 
-1. POST (Idempotency-Key 필수, 중복이면 기존 generationId 반환)
-2. Safety.input
-3. [tx] 유저 메시지 + AI 메시지(streaming) + outbox
-4. generationId 반환, 클라이언트가 `/stream` 연결
-5. foreground lease 획득
-6. ContextBuilder (활성 경로, 기억 검색, 리랭크, 조립, 예산 검증)
-7. Ollama `/api/chat` stream + AbortController
-8. 토큰 → GenerationBuffer → SSE (끊겨도 생성 계속, offset 재개, cancel 시 부분 저장)
-9. Safety.output (문장 경계)
-10. [tx] AI 메시지 완료 + outbox(`chat.message.created`, `llm.call.completed`)
-11. lease 해제
+M1(I6a)의 실제 단계:
 
-- 클라이언트 연결 종료 시 AbortController로 Ollama 스트림까지 끊는 것은 **통합 테스트 필수 항목**.
-- SSE 이벤트: `meta` → `token` × N → `done` | `blocked` | `error`. `Last-Event-ID`로 재개.
+1. `POST` (`Idempotency-Key` 필수). 훅(Host 421, 변경 요청 가드 403/415) → 헤더·본문 검증 → 404 → 멱등 재응답 200 / 키 재사용 422 → 409 `GENERATION_IN_PROGRESS` → 422 `MODEL_NOT_AVAILABLE` → 422 `CONTEXT_OVERFLOW` (전송 거부, 소유자 결정 DQ1 = A) ([API 명세](API.md#post-apisessionsidmessages)).
+2. **전송 트랜잭션 (M1)**: `chat_sessions` 행 `FOR NO KEY UPDATE` 잠금 → 멱등 키 조회 → 스트리밍 리프 확인(죽은 `streaming` 행은 `failed`/`interrupted`로 정리) → 리프·모델 재검증 → `idempotency_keys` 선점(`ON CONFLICT DO NOTHING`) → 사용자 메시지 + 조수 메시지(`streaming`, `''`) INSERT → `active_leaf_id`·`last_active_at` UPDATE. 한 트랜잭션이며 실패하면 모두 롤백된다 ([데이터 모델](DATA_MODEL.md#전송-트랜잭션-m1-i6a)).
+3. 커밋 뒤 동기적으로 버퍼를 열고(`open`) 러너를 분리 실행한 다음 202를 보낸다. 버퍼가 202 전에 열려 있어 직후의 `GET /stream`이 404가 되지 않는다.
+4. 러너: Ollama `/api/chat`(NDJSON 스트림)을 호출한다. 시작 타임아웃(`GENERATION_START_TIMEOUT_MS`, 기본 120초)과 유휴 타임아웃(`GENERATION_IDLE_TIMEOUT_MS`, 기본 60초)을 둔다. 토큰은 버퍼에 쌓고 SSE 구독자에게 중계한다. NUL은 제거한다.
+5. **완료 트랜잭션 (M1)**: 조수 메시지 UPDATE(`status`, `content`, `prompt_tokens`, `completion_tokens`, `finish_reason`)를 **먼저** 저장한 뒤 `done`을 보낸다. 실패 시에도 부분 내용과 `error_code`를 먼저 저장한 뒤 `error`를 보낸다.
+6. 로그는 생성마다 숫자·ID·열거값만 담은 `generation finished` 한 줄이다 (프롬프트·메시지·캐릭터 텍스트·키 값 금지).
+
+> **M1에서 해당 없는 단계** (설계 문서의 한 트랜잭션 서술에 있던 항목, 각각 이후 마일스톤): **outbox 이벤트**(`chat.message.created`, `llm.call.completed`)는 M3, **foreground lease** 획득·해제는 M4, **Safety.input/output**과 `blocked` 상태는 M7. I6a의 전송·완료 트랜잭션에는 이들이 없다.
+
+- **연결 종료 (I6 임시 규칙)**: 구독자(SSE 연결)가 끊겨도 생성은 **중단하지 않는다**. 러너는 구독자와 독립적으로 완료까지 실행하고 저장한다 (탭을 닫아도 응답은 DB에 남는다). [ADR-023](DECISIONS.md)의 "구독자 0 + 유예 시간 → `AbortController`로 Ollama 중단 + 부분 `cancelled` 저장"과 필수 통합 테스트는 **I7**에서 구현하며, 그때까지 이 문서와 [테스트 전략](TESTING.md)의 해당 서술은 임시 상태다.
+- SSE 이벤트: `meta` → `token` × N → `done` | `error` (`cancelled`는 I7, `blocked`는 M7부터 발생하며 스키마만 정의). `id:`는 offset이지만 **`Last-Event-ID` 재개는 I7**이고 I6은 항상 offset 0부터 재생한다.
+- **인메모리 버퍼와 러너 구성** (`apps/api/src/chat`): `InMemoryGenerationBuffer`(`GenerationBuffer` 포트 구현, 종료 후 60초 보관, 생성당 구독자 10명 상한), `GenerationRegistry`(살아 있는 생성 목록: D4 판정과 종료 시 일괄 중단), `GenerationRunner`(생성 실행·타임아웃·실패 분류·부팅 스윕), `GenerationStreams`(SSE 응답 작성: 하이재킹, 헤더, 재생, 하트비트, 배압), `ChatService`(전송 오케스트레이션).
+- **단일 인스턴스 가정**: 버퍼·레지스트리·부팅 스윕이 프로세스 로컬이다. api를 둘 이상 같은 DB에 띄우면 스트림이 404가 되고 부팅 스윕이 다른 프로세스의 살아 있는 행을 `interrupted`로 바꾼다. 프로덕션 대체는 Redis Streams(`GenerationBuffer` 포트)다.
+- **부팅 스윕**: `onApplicationBootstrap`(listen 전)에서 `status='streaming'`인 모든 행을 `failed`/`interrupted`로 바꾼다. DB 오류는 치명적이지 않고(경고 로그 한 줄) 다음 전송 트랜잭션의 정리가 보완한다. 토큰은 메모리에만 있으므로 충돌 시 부분 응답은 사라진다 (M1에서 수용).
+- **종료 동작**: `beforeApplicationShutdown`에서 새 전송·구독을 503 `SERVICE_UNAVAILABLE`로 거부하고(`shuttingDown` 플래그), 실행 중인 생성을 `interrupted`로 중단·저장(최대 3초 대기)한 뒤 열린 SSE 응답을 끝내 `app.close()`가 멈추지 않게 한다. 종료 중 503은 내부 오류 로그를 남기지 않는다. 읽지 않고 버티는 SSE 클라이언트가 있어도 5초 안에 종료되는지 통합 테스트가 확인한다.
+- SSE는 Fastify 라우팅을 거치므로 Host 허용 목록(421)이 적용된다. 안전한 메서드라 변경 요청 가드는 없고 CORS 헤더도 없다. Vite 프록시는 `X-Accel-Buffering: no`와 압축 없음으로 토큰을 그대로 흘린다 (I6b QA가 개발 서버 경유로 확인).
 - 로컬 성능 목표: 캐시 적중 TTFT < 1초, 20~30 tok/s, 기억 검색 < 100ms (리랭커 off).
 - Kafka를 거치지 않는 것: 토큰 스트리밍, 기억 검색, 설정 변경 알림, foreground lease.
+
+**계획 (이후 마일스톤, 전체 설계)**: Safety.input → [tx] 유저+AI 메시지 + outbox → foreground lease → ContextBuilder(기억 검색·리랭크) → Ollama → Safety.output(문장 경계) → [tx] AI 메시지 완료 + outbox(`chat.message.created`, `llm.call.completed`) → lease 해제. M1 구현은 이 중 위 "실제 단계"의 부분집합이다.
 
 ### 헬스 체크 흐름 (구현됨, M0)
 
@@ -161,7 +174,7 @@ flowchart LR
 - 허용: `{127.0.0.1, localhost} × {API_PORT, WEB_DEV_PORT}`, 루프백 `API_HOST`(IPv6는 `[::1]:포트`)와 `API_PORT`의 조합, 포트 80이면 포트 없는 형태. 비교는 소문자. `API_HOST`가 루프백이 아니면 api가 경고 로그를 남기고 그 Host는 허용하지 않는다.
 - 로그의 Host는 안전한 문자만 남기고 64자로 제한한다.
 - Vite 프록시는 `changeOrigin: false`여야 api가 브라우저의 Host를 본다. `server.allowedHosts`를 `true`로 두면 Vite 쪽 방어가 풀리므로 금지 (정적 테스트가 보호, `packages/testing/test/infra-config.test.ts`).
-- SSE/WebSocket(M1 이후)도 Fastify 라우팅을 거쳐야 이 훅이 적용된다.
+- SSE/WebSocket도 Fastify 라우팅을 거쳐야 이 훅이 적용된다. **I6a의 `GET /api/generations/:id/stream`은 라우트 핸들러 안에서 `reply.hijack()`하므로 훅은 하이재킹 전에 이미 적용된다** (테스트가 421을 실제 소켓으로 확인).
 - 변경 요청(비안전 메서드)에는 CSRF 방어인 변경 요청 가드가 추가로 적용된다 (아래).
 
 ### 변경 요청 가드 (M1 I2)
@@ -195,16 +208,16 @@ flowchart LR
 ```
 
 - 발행: `characters` 행 잠금 → 현재 버전 번호 조회 → 기준 버전과 같으면 `base+1` INSERT, 아니면 409. 이름(`PATCH`)은 버전을 만들지 않는다.
-- 추정: 작성자 필드(시스템 프롬프트·설명·성격·시나리오·예시 대화)만 세며(I5 Q6 = B로 영구, 플랫폼·채팅 템플릿은 컨텍스트 빌더가 따로 센다), 파일이 없으면 휴리스틱(`method: heuristic`)으로 대체한다. 동기 CPU 작업이므로 스트리밍과 같은 프로세스에서는 워커 스레드를 검토한다 (I6에서 실측과 함께 결정, [프로젝트 현황](PROJECT_STATUS.md#i5-후속-작업-i5-리뷰에서-도출)).
+- 추정: 작성자 필드(시스템 프롬프트·설명·성격·시나리오·예시 대화)만 세며(I5 Q6 = B로 영구, 플랫폼·채팅 템플릿은 컨텍스트 빌더가 따로 센다), 파일이 없으면 휴리스틱(`method: heuristic`)으로 대체한다. 동기 CPU 작업이지만 I6a 실측(p95 ≤ 69 ms)으로 워커 스레드는 도입하지 않기로 했다 ([채팅 컨텍스트 조립](#채팅-컨텍스트-조립-m1-i5)).
 - 요청 본문은 전역 4 MiB로 제한된다 ([ADR-030](DECISIONS.md)).
 
 ### 채팅 컨텍스트 조립 (M1 I5)
 
-채팅 1턴 흐름의 "ContextBuilder" 단계 중 슬롯 ①②④⑥⑦ 조립과 예산 처리가 구현되었다 (③ 요약, ⑤ 기억·로어북은 M3 이후). 스트리밍 호출(I6) 전까지는 호출하는 곳이 없다.
+채팅 1턴 흐름의 "ContextBuilder" 단계 중 슬롯 ①②④⑥⑦ 조립과 예산 처리가 구현되었다 (③ 요약, ⑤ 기억·로어북은 M3 이후). **I6a의 `ChatService.send`가 `POST` 처리 중 호출한다** (아래 `I6`은 I6a로 구현됨).
 
 ```mermaid
 flowchart LR
-  I6[I6 채팅 서비스 예정] -->|getChatContextSource| DB[(packages/db 읽기 전용 RR 트랜잭션)]
+  I6[I6a ChatService.send] -->|getChatContextSource| DB[(packages/db 읽기 전용 RR 트랜잭션)]
   I6 -->|입력 + 토큰 추정기| CB[apps/api/src/chat-context buildChatContext]
   CB -->|Result| I6
   CB -. 타입만 .-> CORE[@lcc/core LlmChatMessage]
@@ -213,7 +226,8 @@ flowchart LR
 
 - 위치: `apps/api/src/chat-context/` (순수 함수, Nest·I/O·로깅 없음, `@lcc/db`/`@lcc/adapters` 런타임 import 없음 — 정적 import 검사 테스트가 확인). 상세 규칙·상수·템플릿: [LLM·모델](design/LLM_AND_MODELS.md#구현-현황-m1-i5-as-built), [ADR-034](DECISIONS.md).
 - 책임 분리: 데이터 수집은 I6(`@lcc/db`의 `getChatContextSource`), 조립은 빌더, 호출은 `LlmProvider`. 빌더는 프롬프트 본문을 로그에 남기지 않고 호출자도 남기지 않는다 (추정치·개수 같은 숫자만 허용).
-- 오류: 고정 슬롯이 `num_ctx - 출력 예약`을 넘으면 `Result`의 `context_overflow`. I6이 사용자용 오류로 바꾼다.
+- 오류: 고정 슬롯이 `num_ctx - 출력 예약`을 넘으면 `Result`의 `context_overflow`. I6a가 422 `CONTEXT_OVERFLOW`로 바꾸며 아무것도 저장하지 않는다.
+- **실측 (I6a, AC21)**: 전송 `POST`의 컨텍스트 읽기 + 빌드 p95는 활성 경로 2,000개에서 15~25 ms, 10,000개에서 55~69 ms로 임계값 200 ms보다 훨씬 작아 **워커 스레드와 ① 토큰 수 캐시는 추가하지 않았다** ([기능 기록](features/2026-11-30-m1-chat-streaming-api.md#ac21-측정)).
 
 ### 인증/인가
 
@@ -271,7 +285,7 @@ flowchart LR
 | 서비스 | 호출 방식 | 경계(포트) |
 |---|---|---|
 | Hugging Face Hub | **설치 시점만**: `make tokenizers`가 고정 호스트의 고정 리비전 URL을 호출 (타임아웃, sha256·크기 검증, 원자적 저장). 런타임 호출 없음. 로컬 파일을 부팅 시 한 번 로드하는 `TokenEstimator` (`@lcc/adapters`) 뒤에 있으며 `TokenCounter` 포트(`@lcc/core`)로 분리된다 ([ADR-029](DECISIONS.md)) | TokenCounter |
-| Ollama | HTTP `/api/chat`, `/api/embed` (M1), `/api/version`, `/api/tags` (M0, zod 검증, 오류 종류 `timeout`/`connection`/`http_status`/`invalid_response`, 태그 정규화 `bge-m3`→`bge-m3:latest`) | LlmProvider, EmbeddingProvider |
+| Ollama | HTTP `/api/chat`(**M1 I6a 구현**: `stream: true` NDJSON, 줄마다 zod 검증, `OllamaLlmProvider`, 오류 종류 `connection`/`timeout`/`model_not_installed`(HTTP 404)/`http_status`/`invalid_response`/`stream_error`, [LLM·모델](design/LLM_AND_MODELS.md#ollama-apichat-어댑터-m1-i6a-as-built)), `/api/embed` (M4), `/api/version`, `/api/tags` (M0, zod 검증, 오류 종류 `timeout`/`connection`/`http_status`/`invalid_response`, 태그 정규화 `bge-m3`→`bge-m3:latest`) | LlmProvider, EmbeddingProvider |
 | Kafka | `@confluentinc/kafka-javascript` 1.11.0 (`KafkaJS` 호환 API), idempotent producer acks=all. M0: admin(health 프로브, `ensureTopics`), producer 연결 확인만 | EventBus/EventConsumer, OutboxRelay |
 | mflux | 인자 배열 spawn (셸 미사용) | ImageGenerator |
 | 리랭커 사이드카 | HTTP | Reranker |

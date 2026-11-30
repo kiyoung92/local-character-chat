@@ -1,6 +1,6 @@
 import type { GenerationId, Result } from '@lcc/shared';
 
-import type { LlmUsage } from './llm-provider.js';
+import type { LlmFinishReason, LlmUsage } from './llm-provider.js';
 
 // 스트리밍 생성 버퍼 포트 (로컬: 인메모리, 프로덕션: Redis Streams).
 // SSE 연결이 끊겨도 생성은 계속되며, 클라이언트는 offset(Last-Event-ID)부터 재개한다.
@@ -14,6 +14,7 @@ export interface BufferedTokenEvent {
 export interface BufferedDoneEvent {
   readonly type: 'done';
   readonly offset: number;
+  readonly finishReason: LlmFinishReason;
   readonly usage: LlmUsage | null;
 }
 
@@ -33,7 +34,7 @@ export interface BufferedBlockedEvent {
 export type BufferedEvent = BufferedTokenEvent | BufferedDoneEvent | BufferedErrorEvent | BufferedBlockedEvent;
 
 export type GenerationTerminal =
-  | { readonly type: 'done'; readonly usage: LlmUsage | null }
+  | { readonly type: 'done'; readonly finishReason: LlmFinishReason; readonly usage: LlmUsage | null }
   | { readonly type: 'blocked'; readonly reason: string };
 
 export interface GenerationFailure {
