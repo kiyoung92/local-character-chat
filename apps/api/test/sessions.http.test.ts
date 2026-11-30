@@ -99,6 +99,7 @@ interface FakeRepository extends SessionRepository {
   readonly update: ReturnType<typeof vi.fn<SessionRepository['update']>>;
   readonly remove: ReturnType<typeof vi.fn<SessionRepository['remove']>>;
   readonly listActivePath: ReturnType<typeof vi.fn<SessionRepository['listActivePath']>>;
+  readonly getChatContextSource: ReturnType<typeof vi.fn<SessionRepository['getChatContextSource']>>;
 }
 
 function fakeRepository(overrides: Partial<SessionRepository> = {}): FakeRepository {
@@ -109,6 +110,10 @@ function fakeRepository(overrides: Partial<SessionRepository> = {}): FakeReposit
     update: vi.fn<SessionRepository['update']>(overrides.update ?? (() => Promise.resolve(ok(record())))),
     remove: vi.fn<SessionRepository['remove']>(overrides.remove ?? (() => Promise.resolve(ok(undefined)))),
     listActivePath: vi.fn<SessionRepository['listActivePath']>(overrides.listActivePath ?? (() => Promise.resolve(ok([])))),
+    // I5의 읽기 경로는 아직 어떤 HTTP 엔드포인트에서도 호출하지 않는다 (기본값은 not_found)
+    getChatContextSource: vi.fn<SessionRepository['getChatContextSource']>(
+      overrides.getChatContextSource ?? (() => Promise.resolve(err({ kind: 'not_found' }))),
+    ),
   };
 }
 
@@ -119,6 +124,7 @@ function expectUntouched(repository: FakeRepository): void {
   expect(repository.update).not.toHaveBeenCalled();
   expect(repository.remove).not.toHaveBeenCalled();
   expect(repository.listActivePath).not.toHaveBeenCalled();
+  expect(repository.getChatContextSource).not.toHaveBeenCalled();
 }
 
 const apps: NestFastifyApplication[] = [];
@@ -720,6 +726,8 @@ describe('GET /api/sessions/:id/messages (AC21)', () => {
       },
     ]);
     expect(repository.listActivePath).toHaveBeenCalledWith(LOCAL_USER_ID, sessionId);
+    // 컨텍스트 빌더용 읽기 경로는 이 엔드포인트가 쓰지 않는다
+    expect(repository.getChatContextSource).not.toHaveBeenCalled();
   });
 
   it('메시지가 없으면 200 { items: [] }이다', async () => {

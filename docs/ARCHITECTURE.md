@@ -1,6 +1,6 @@
 # 아키텍처
 
-최종 수정: 2026-11-29
+최종 수정: 2026-11-30
 
 > M0(2026-11-29)에서 구현된 부분: 모노레포·패키지 구조, 인프라(compose), DB 스키마·마이그레이션, 설정 로더, api(`GET /api/health`), worker 골격, web 상태 페이지(M1 PR1에서 `/status` 라우트로 이동, 앱 셸·라우터 추가), 포트 인터페이스와 Fake. 그 외(채팅 흐름, GPU 스케줄러, 안전 정책, 이벤트 소비 등)는 **합의된 설계이며 아직 구현되지 않았다**. 각 절에 구현 여부를 표기한다.
 
@@ -195,8 +195,25 @@ flowchart LR
 ```
 
 - 발행: `characters` 행 잠금 → 현재 버전 번호 조회 → 기준 버전과 같으면 `base+1` INSERT, 아니면 409. 이름(`PATCH`)은 버전을 만들지 않는다.
-- 추정: 시스템 프롬프트·설명·성격·시나리오·예시 대화(슬롯 ①)만 세며, 파일이 없으면 휴리스틱(`method: heuristic`)으로 대체한다. 동기 CPU 작업이므로 스트리밍과 같은 프로세스에서는 워커 스레드를 검토한다 (I5/I6).
+- 추정: 작성자 필드(시스템 프롬프트·설명·성격·시나리오·예시 대화)만 세며(I5 Q6 = B로 영구, 플랫폼·채팅 템플릿은 컨텍스트 빌더가 따로 센다), 파일이 없으면 휴리스틱(`method: heuristic`)으로 대체한다. 동기 CPU 작업이므로 스트리밍과 같은 프로세스에서는 워커 스레드를 검토한다 (I6에서 실측과 함께 결정, [프로젝트 현황](PROJECT_STATUS.md#i5-후속-작업-i5-리뷰에서-도출)).
 - 요청 본문은 전역 4 MiB로 제한된다 ([ADR-030](DECISIONS.md)).
+
+### 채팅 컨텍스트 조립 (M1 I5)
+
+채팅 1턴 흐름의 "ContextBuilder" 단계 중 슬롯 ①②④⑥⑦ 조립과 예산 처리가 구현되었다 (③ 요약, ⑤ 기억·로어북은 M3 이후). 스트리밍 호출(I6) 전까지는 호출하는 곳이 없다.
+
+```mermaid
+flowchart LR
+  I6[I6 채팅 서비스 예정] -->|getChatContextSource| DB[(packages/db 읽기 전용 RR 트랜잭션)]
+  I6 -->|입력 + 토큰 추정기| CB[apps/api/src/chat-context buildChatContext]
+  CB -->|Result| I6
+  CB -. 타입만 .-> CORE[@lcc/core LlmChatMessage]
+  CB -. 매크로 .-> SH[@lcc/shared substituteMacros]
+```
+
+- 위치: `apps/api/src/chat-context/` (순수 함수, Nest·I/O·로깅 없음, `@lcc/db`/`@lcc/adapters` 런타임 import 없음 — 정적 import 검사 테스트가 확인). 상세 규칙·상수·템플릿: [LLM·모델](design/LLM_AND_MODELS.md#구현-현황-m1-i5-as-built), [ADR-034](DECISIONS.md).
+- 책임 분리: 데이터 수집은 I6(`@lcc/db`의 `getChatContextSource`), 조립은 빌더, 호출은 `LlmProvider`. 빌더는 프롬프트 본문을 로그에 남기지 않고 호출자도 남기지 않는다 (추정치·개수 같은 숫자만 허용).
+- 오류: 고정 슬롯이 `num_ctx - 출력 예약`을 넘으면 `Result`의 `context_overflow`. I6이 사용자용 오류로 바꾼다.
 
 ### 인증/인가
 
@@ -206,7 +223,7 @@ flowchart LR
 
 ### 분기 경로
 
-- `active_leaf_id`에서 재귀 CTE로 `parent_id`를 추적해 활성 경로를 구한다. 결과는 api 메모리 캐시이며 메시지 이벤트로 무효화한다.
+- `active_leaf_id`에서 재귀 CTE로 `parent_id`를 추적해 활성 경로를 구한다. (M1 I5: 깊이를 세션 메시지 수로 제한하고 메시지마다 첫 방문만 남기는 방식. `CYCLE` 절은 O(n²)여서 대체, [데이터 모델](DATA_MODEL.md#채팅-컨텍스트-읽기-m1-i5)) 결과는 api 메모리 캐시이며 메시지 이벤트로 무효화한다.
 - 메시지 수정/재생성 = 형제 노드 생성 + `active_leaf_id` 이동.
 - 삭제 전파: soft delete + 이벤트 → Purger가 물리 삭제.
 

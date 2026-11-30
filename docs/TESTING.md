@@ -1,8 +1,8 @@
 # 테스트 전략
 
-최종 수정: 2026-11-29
+최종 수정: 2026-11-30
 
-> M1 I4(세션·모델 선택) 기준 실제 구성이다. vitest 결과: **100 파일 / 2836 테스트 통과** (3회차 검증, 2026-11-29). 이전 기준: I4 1회차 100 / 2825, 2회차 100 / 2833, I3 3회차 88 / 2339, I3 2회차 88 / 2337, I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3·I4 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3·I4에서 실행했고(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`, `M1 대화·모델 선택`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
+> M1 I5(컨텍스트 빌더) 기준 실제 구성이다. vitest 결과: **105 파일 / 2983 테스트 통과** (I5 수정 1회 후 최종 `make test`, 2026-11-30, 건너뜀 없음). 이전 기준: I5 1회차 104 / 2965, I4 3회차 100 / 2836, I4 1회차 100 / 2825, 2회차 100 / 2833, I3 3회차 88 / 2339, I3 2회차 88 / 2337, I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3·I4·I5 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3·I4에서 실행했고(I5는 UI가 없어 QA 불필요)(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`, `M1 대화·모델 선택`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
 
 ## 테스트 종류와 도구
 
@@ -114,6 +114,22 @@ I4에서 새로 생긴 테스트 파일 12개이다 (88개 → 100개).
 - **EXPLAIN 정렬 테스트**: 목록 쿼리를 캡처해 (1) SQL 텍스트가 `order by "last_active_at" desc nulls last, "id" asc`인지 확인하고, (2) 트랜잭션 안에서 `SET LOCAL enable_sort = off` 후 `EXPLAIN (FORMAT JSON)`을 실행해 계획에 평범한 `Sort` 노드가 없고 `chat_sessions_owner_last_active_idx`를 쓰는지 확인한다 (`Incremental Sort`는 인덱스 순서를 쓰므로 허용). **대조군** 테스트는 `nulls last`를 뺀 같은 쿼리에서 `Sort`가 남는 것을 확인해 단언이 실제로 구분함을 보인다.
 
 **웹 `stubAppApi` (`apps/web/test/support.tsx`)**: 캐릭터(`stubCharacterApi`), 페르소나(`stubPersonaApi`)에 더해 `/api/sessions`(목록, 생성, 상세, 수정, 삭제, 메시지)와 `/api/models`를 **메모리에서 서버 규칙대로** 처리하는 앱 전체 대역 서버다. 옵션 `sessions`, `messages`(대화 ID별 활성 경로), `models`, `interceptApi`(캐릭터 이외 요청 가로채기)를 받으며, 호출 기록(`requests`/`calls`/`mutations`)은 모든 경로를 합친 것이다. 미리보기는 서버처럼 원문 200자로 자른다 (`SESSION_MESSAGE_PREVIEW_LENGTH`).
+
+### M1 I5에서 추가된 테스트 (2026-11-30)
+
+I5에서 새로 생긴 테스트 파일 5개이다 (100개 → 105개). 1회차 104 / 2965, 리뷰 반영(수정 1회) 후 105 / 2983. 이후 단언을 조이는 작은 변경은 테스트 수를 바꾸지 않는다.
+
+| 위치 | 내용 |
+|---|---|
+| `apps/api/test/chat-context-builder.test.ts` | 빌더 단위 테스트 (가짜 추정기 + 호출 기록 spy, 78개): 슬롯 순서와 ② 부재, ① 정확한 내용(머리말 + `\n\n` + 캐릭터 정의, 언어별), ⑥ 언어별·`postHistoryInstructions` 유무, 모든 텍스트의 매크로 치환(페르소나 이름이 `{{char}}`인 경우 리터럴 유지, 페르소나 없음 시 ko "사용자" / 그 외 "User"), 상태 필터와 개수 비포함, 기록 크기를 바꿔 가며 `estimate + 1000 ≤ num_ctx`와 정확한 비용 계산, 정확히 k개가 들어가는 경계, 큰 중간 메시지에서 멈추는 연속 구간, 첫 인사 제외 가능, `firstIncludedMessageId` null 경우, 고정 슬롯 항상 존재, 프로필별 `num_ctx`(16384 대 8192, 512 → available 0 → overflow), 휴리스틱·불일치 토크나이저의 120%와 보고 값, `fixed === available` 경계(성공, 기록 없음), 같은 입력의 깊은 동일성(결정성), 추정기 호출 횟수(고정 슬롯 4개/3개 + 방문한 기록, 같은 텍스트 두 번 세지 않음), 빌더 소스에 I/O·DB·어댑터 import가 없음(정적 import 지정자 검사) |
+| `apps/api/test/platform-templates.test.ts` | 템플릿 (18개): 3개 언어 모두 비어 있지 않음, 매크로는 `{{char}}`/`{{user}}`만, NUL 없음, ko 머리말 원문(`의 입장에서만`) 일치, ⑥이 언어마다 다름 |
+| `apps/api/test/chat-context-types.test.ts` | 컴파일 타임 구조 대입성: `@lcc/db`의 `ChatContextVersionRecord` → `ContextCharacterVersion`, `SessionMessageRecord` → `ContextHistoryMessage`, `@lcc/adapters`의 `TokenEstimator` → `ContextTokenEstimator`를 `expectTypeOf().toExtend`로 확인하고 음성 대조군을 둔다. `tsc`가 강제한다 (`make typecheck`) |
+| `apps/api/test/character-definition-text.test.ts` | 캐릭터 정의 텍스트 회귀 (7개): `CharacterDefinitionParts` 확대 뒤에도 출력이 같음, 빈 필드 생략 |
+| `apps/api/test/integration/context-builder-tokenizer.int.test.ts` | **캐시 게이트** 통합 테스트 (9개): 실제 Qwen3 토크나이저 캐시(`make tokenizers`)가 없으면 건너뛴다. 이번 실행은 캐시가 있어 실제로 실행되었다. Qwen3 ChatML을 직접 렌더링해(system 메시지는 맨 위에 합침, ` /no_think`, 빈 think 프라이머) 빌더 추정 ≥ 실제 토큰 수를 확인 (ko, ko + 페르소나, en, ja, 이모지·코드). 타이밍: (a) 스키마 최대 ① 초과, (b) 약 3000 토큰 ① + 짧은 메시지 2000개, (c) 메시지 10,000개를 `console.info`로 출력하고 5000 ms 미만 단언 |
+
+기존 테스트 변경: `packages/db/test/integration/session-repository.int.test.ts`에 `getChatContextSource` 블록 추가 (1회차에 17개, 리뷰 반영에서 14개 추가). 내용: 고정 버전 내용(이후 발행해도 변함 없음), 현재 캐릭터 이름(이름 변경 반영), 페르소나 이름·설명, 페르소나 없음·삭제됨 → `null`, 활성 경로가 `listActivePath`와 같음, 삭제된 세션·캐릭터·다른 소유자·없는 ID → `not_found`, **트랜잭션 격리**(drizzle 로거로 실제 `BEGIN`에 `read only`와 `repeatable read`가 있음을 확인하고 로거 자체의 대조군을 둠, 읽기 전용 트랜잭션이 쓰기 거부, 행 `xmin` 불변), **RR 스냅샷**(풀 프록시로 첫 문장 뒤에 다른 연결이 새 리프를 커밋하거나 경로 메시지를 삭제해도 활성 경로는 처음 스냅샷), **10,000개 사슬**(`listActivePath`·`getChatContextSource` 모두 3000 ms 미만, 길이·순서 확인), **순환·가지**(rho 모양 순환과 형제 가지에서 `CYCLE` 없이 같은 결과), **손상된 `example_dialogs` 5종·`lang` 3종 거부**(새 버전 행을 넣고 세션을 가리키게 함, 유효한 대조군, 풀 정리). `apps/api/test/sessions.http.test.ts`의 가짜 저장소에 `getChatContextSource`(기본 `not_found`)와 `expectUntouched` 항목을 추가했다.
+
+타이밍 단언은 느린 환경에서 흔들릴 수 있도록 경계를 넉넉히 잡았다 (3000 ms, 5000 ms). 측정값(약 10~134 ms, 62 ms)은 [LLM·모델](design/LLM_AND_MODELS.md#구현-현황-m1-i5-as-built)과 [데이터 모델](DATA_MODEL.md#채팅-컨텍스트-읽기-m1-i5)에 있다. 토크나이저 일치 통합 테스트(`tokenizer-parity`, `context-builder-tokenizer`)는 캐시가 없으면 건너뛴다.
 
 ### 정적 인프라 테스트 (M0 보강)
 

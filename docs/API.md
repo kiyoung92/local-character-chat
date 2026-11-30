@@ -1,6 +1,6 @@
 # API 명세
 
-최종 수정: 2026-11-29
+최종 수정: 2026-11-30
 
 > **구현 상태**: `GET /api/health`(M0), `/api/personas` CRUD(M1 I2), `/api/characters` CRUD·버전 발행·토큰 추정(M1 I3), `/api/sessions` 생성·목록·조회·수정·삭제와 `GET /api/sessions/:id/messages`, `GET /api/models`(M1 I4)가 구현되었다. 아래 엔드포인트 표의 나머지(메시지 전송·SSE 등)는 합의된 목록이며 미구현이다.
 >
@@ -297,7 +297,7 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 
 - 인증: 없음. 변경 요청 가드 적용 (저장하지 않는 계산이라 **200**)
 - 요청: `{ systemPrompt?, description?, personality?, scenario?, exampleDialogs? }` (`CharacterTokenEstimateRequestSchema`, 모두 생략 가능). `greeting`/`alternateGreetings`/`postHistoryInstructions`는 알 수 없는 키로 400이다. 필드 한도는 위와 같다
-- 응답: **200** `{ tokens, method, tokenizer, budget }`. `method`는 `tokenizer`(실제 토크나이저, `tokenizer`는 예 `Qwen/Qwen3-8B`) 또는 `heuristic`(대략적인 추정, `tokenizer`는 `null`). `budget`은 3000. 세는 대상은 시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화(프롬프트 슬롯 ①)이며 **플랫폼 규칙과 채팅 템플릿은 I5 전까지 포함하지 않는다** ([ADR-029](DECISIONS.md)). 초과해도 오류가 아니며 저장은 가능하다
+- 응답: **200** `{ tokens, method, tokenizer, budget }`. `method`는 `tokenizer`(실제 토크나이저, `tokenizer`는 예 `Qwen/Qwen3-8B`) 또는 `heuristic`(대략적인 추정, `tokenizer`는 `null`). `budget`은 3000. 세는 대상은 시스템 프롬프트, 설명, 성격, 시나리오, 예시 대화(프롬프트 슬롯 ①)이며 **작성자 필드만 센다. 플랫폼 규칙과 채팅 템플릿은 이 추정에 포함하지 않는다** (I5 소유자 결정 Q6 = B: 영구, 컨텍스트 빌더가 모델 예산용으로 따로 센다, [ADR-029](DECISIONS.md), [ADR-034](DECISIONS.md)). 초과해도 오류가 아니며 저장은 가능하다
 - 에러: 400, 403, 413, 415. `GET /api/characters/token-estimate`는 `:id` 경로로 해석되어 400 "Invalid UUID"
 - 예시: 요청 `{ "description": "예시 설명" }` → 200 `{ "tokens": 4, "method": "tokenizer", "tokenizer": "Qwen/Qwen3-8B", "budget": 3000 }` (값은 예시)
 
@@ -371,7 +371,7 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 
 - 인증: 없음
 - 요청: `:id` UUID. 쿼리 없음. **`?before=`와 `?limit=`은 I6의 페이지네이션용으로 예약되어 지금은 어떤 쿼리 키든 400 `VALIDATION_FAILED`**이다 (빈 strict 스키마)
-- 응답: **200** `{ "items": SessionMessage[] }`. `active_leaf_id`에서 `parent_id`를 따라 루트까지 올라간 **활성 경로**를 루트부터 시간 순으로 돌려준다 (재귀 CTE, 단계마다 같은 세션인지 확인, 손상된 순환은 `CYCLE` 절로 끊음). 리프가 없으면 `[]`. I4에서는 많아야 첫 인사 1개다. 항목: `id`, `parentId`, `role`, `content`(원문), `status`, `modelProfileId`(`null`), `createdAt`, `editedAt`. **I6의 페이지네이션 전까지 상한이 없다** (경로 전체를 반환)
+- 응답: **200** `{ "items": SessionMessage[] }`. `active_leaf_id`에서 `parent_id`를 따라 루트까지 올라간 **활성 경로**를 루트부터 시간 순으로 돌려준다 (재귀 CTE, 단계마다 같은 세션인지 확인, 깊이를 세션의 메시지 수로 제한해 손상된 순환을 끊고 각 메시지는 첫 방문만 남김, I5에서 `CYCLE` 절을 대체, [데이터 모델](DATA_MODEL.md#채팅-컨텍스트-읽기-m1-i5)). 리프가 없으면 `[]`. I4에서는 많아야 첫 인사 1개다. 항목: `id`, `parentId`, `role`, `content`(원문), `status`, `modelProfileId`(`null`), `createdAt`, `editedAt`. **I6의 페이지네이션 전까지 상한이 없다** (경로 전체를 반환)
 - 에러: 400 (형식이 잘못된 id 또는 쿼리), **404** `Session not found`
 - 예시: `{ "items": [ { "id": "00000000-0000-7000-8000-0000000000d1", "parentId": null, "role": "assistant", "content": "{{char}}: 안녕하세요, {{user}}님.", "status": "complete", "modelProfileId": null, "createdAt": "2026-11-29T00:00:00.000Z", "editedAt": null } ] }`
 
@@ -410,3 +410,4 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 | 2026-11-29 | M1 I2: 변경 요청 가드(CSRF, 403 `FORBIDDEN`/415 `UNSUPPORTED_MEDIA_TYPE`) 도입, 에러 코드 `FORBIDDEN`/`UNSUPPORTED_MEDIA_TYPE`/`NOT_FOUND`/`CONFLICT`를 공유 상수로 정의, `GET/POST /api/personas`, `PATCH/DELETE /api/personas/:id` 구현 (삭제는 soft delete). `Idempotency-Key` 저장 테이블은 I6로 이동 |
 | 2026-11-29 | M1 I3: `/api/characters` CRUD(`GET`/`POST`, `GET`/`PATCH`/`DELETE :id`), `POST /api/characters/:id/versions`, `POST /api/characters/token-estimate` 구현. `PATCH`는 이름만 수정하며 "초안 수정" 서술을 삭제(초안 스키마 없음, D7). 전역 본문 한도 4 MiB와 413 `PAYLOAD_TOO_LARGE`, 5xx 로그에서 메시지·`cause` 제외 |
 | 2026-11-29 | M1 I4: `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, `GET /api/sessions/:id/messages`, `GET /api/models` 구현. 생성은 캐릭터→페르소나 `FOR SHARE` 잠금과 오류 우선순위(400 모델 → 404 캐릭터 → 409 → 400 첫 인사 → 404 페르소나), 첫 인사는 원문 그대로 첫 메시지로 저장. `PATCH`는 제목·모델만(`rerankMode`는 M6까지 400). 메시지 `?before=`/`?limit=`은 I6까지 400. 목록은 `last_active_at DESC NULLS LAST, id ASC`, 미리보기 원문 200자. `/api/models`는 `HEALTH_TIMEOUT_MS`로 제한되고 Ollama 장애 시 `installed: null`. 에러 메시지 `Session not found` 추가, 마이그레이션 없음 |
+| 2026-11-30 | M1 I5: **새 엔드포인트 없음**, 계약 변경 없음. 컨텍스트 빌더는 api 내부 함수이며 I6이 호출한다. 토큰 추정 응답의 설명에서 "I5 전까지"를 지우고 작성자 필드만 센다고 확정 (Q6 = B). 활성 경로 조회의 내부 쿼리만 바뀌었다 (결과 동일) |

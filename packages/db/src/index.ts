@@ -31,6 +31,9 @@ export type {
 } from './repositories/personas.js';
 export { createSessionRepository } from './repositories/sessions.js';
 export type {
+  ChatContextPersonaRecord,
+  ChatContextSourceRecord,
+  ChatContextVersionRecord,
   CreateSessionData,
   SessionCharacterRefRecord,
   SessionCharacterVersionRefRecord,
