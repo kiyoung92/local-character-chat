@@ -118,14 +118,20 @@ export interface SendOptions {
   readonly method: MutationMethod;
   readonly body?: unknown;
   readonly signal?: AbortSignal;
+  // 추가 요청 헤더 (예: Idempotency-Key). Accept/Content-Type은 클라이언트가 정한다
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 async function sendRequest(path: string, options: SendOptions): Promise<Response> {
-  const { method, body, signal } = options;
+  const { method, body, signal, headers } = options;
   try {
     return await fetch(path, {
       method,
-      headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      headers: {
+        ...headers,
+        Accept: 'application/json',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       signal: signal ?? null,
     });
@@ -157,4 +163,22 @@ export async function sendNoContent(path: string, options: SendOptions): Promise
       status: response.status,
     });
   }
+}
+
+// SSE(text/event-stream) GET. 2xx면 응답 본문 스트림을 돌려주고, 아니면 JSON 에러 본문을 읽어 http 오류를 던진다.
+// 본문을 읽을 수 없는 2xx 응답은 schema 오류다.
+export async function openEventStream(path: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  let response: Response;
+  try {
+    response = await fetch(path, { headers: { Accept: 'text/event-stream' }, signal });
+  } catch (cause) {
+    throw new ApiClientError({ kind: 'network', message: `Request to ${path} failed`, cause });
+  }
+  if (!response.ok) {
+    throw httpError(path, response, await readJson(response));
+  }
+  if (response.body === null) {
+    throw new ApiClientError({ kind: 'schema', message: `Response from ${path} has no body`, status: response.status });
+  }
+  return response.body;
 }

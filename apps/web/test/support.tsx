@@ -38,6 +38,7 @@ import {
   UpdatePersonaRequestSchema,
   UpdateSessionRequestSchema,
 } from '@lcc/shared';
+import { StrictMode } from 'react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
 
@@ -57,6 +58,8 @@ export function renderWithQuery(ui: ReactElement): RenderResult & { readonly que
 export async function renderAppAt(
   path: string,
   queryDefaults: { readonly retry?: boolean | number; readonly retryDelay?: number } = {},
+  // StrictMode로 감싸 효과가 두 번 실행(마운트-해제-마운트)되는 개발 환경을 흉내 낸다
+  renderOptions: { readonly strictMode?: boolean; readonly seed?: (queryClient: QueryClient) => void } = {},
 ): Promise<RenderResult & { readonly queryClient: QueryClient; readonly router: ReturnType<typeof createAppRouter> }> {
   // jsdom은 window.scrollTo를 구현하지 않아 라우터의 스크롤 복원이 경고를 쏟아낸다. 빈 함수로 대체한다 (setup이 매 테스트 뒤 복원).
   vi.stubGlobal('scrollTo', vi.fn());
@@ -65,11 +68,14 @@ export async function renderAppAt(
   const history = createMemoryHistory({ initialEntries: [path] });
   const router = createAppRouter({ queryClient, history });
   await router.load();
-  const result = render(
+  // 화면을 그리기 직전에 캐시를 채운다 (마운트 시점에 이미 데이터가 있는 경우)
+  renderOptions.seed?.(queryClient);
+  const tree = (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const result = render(renderOptions.strictMode === true ? <StrictMode>{tree}</StrictMode> : tree);
   return Object.assign(result, { queryClient, router });
 }
 
@@ -614,6 +620,9 @@ export function makeSessionMessage(overrides: Partial<SessionMessage> = {}): Ses
     content: '',
     status: 'complete',
     modelProfileId: null,
+    // I6a 계약: 서버는 두 필드를 항상 보낸다 (스키마는 누락을 거부한다)
+    finishReason: null,
+    errorCode: null,
     createdAt: '2026-03-04T05:06:07.000Z',
     editedAt: null,
     ...overrides,
@@ -783,7 +792,18 @@ export function stubAppApi(initialCharacters: readonly Character[] = [], options
       return notFound('Session not found');
     }
     if (sub === 'messages' && method === 'GET') {
-      return jsonResponse({ items: messages.get(id) ?? [] });
+      // 서버 규칙(I6a): 활성 경로의 한 페이지 (기본 50개). before가 있으면 그 메시지보다 오래된 페이지.
+      // nextBefore = 페이지 첫 항목의 ID (더 오래된 메시지가 없으면 null)
+      const all = messages.get(id) ?? [];
+      const before = url.searchParams.get('before');
+      const limit = Number(url.searchParams.get('limit') ?? '50');
+      const end = before === null ? all.length : all.findIndex((message) => message.id.toLowerCase() === before.toLowerCase());
+      if (end < 0) {
+        return notFound('Message not found');
+      }
+      const start = Math.max(0, end - limit);
+      const items = all.slice(start, end);
+      return jsonResponse({ items, nextBefore: start > 0 ? (items[0]?.id ?? null) : null });
     }
     if (sub === undefined && method === 'GET') {
       return jsonResponse(current);

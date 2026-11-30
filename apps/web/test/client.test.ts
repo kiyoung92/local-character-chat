@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiClientError, fetchJson, sendJson, sendNoContent } from '../src/api/client';
+import { ApiClientError, fetchJson, openEventStream, sendJson, sendNoContent } from '../src/api/client';
 import { fetchHealth } from '../src/api/health';
 import { healthResponse, jsonResponse, stubFetch } from './support';
 
@@ -327,5 +327,79 @@ describe('sendNoContent', () => {
     const error = await catchClientError(() => sendNoContent('/api/x/1', { method: 'DELETE' }));
 
     expect(error.kind).toBe('network');
+  });
+});
+
+describe('sendJson headers 옵션 (I6b, Idempotency-Key)', () => {
+  it('추가 헤더를 보내되 Accept와 Content-Type은 클라이언트가 정한다 (덮어쓸 수 없다)', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' })));
+
+    await sendJson('/api/x', ItemSchema, {
+      method: 'POST',
+      body: { a: 1 },
+      headers: { 'Idempotency-Key': 'example-key-00000001', Accept: 'text/plain', 'Content-Type': 'text/plain' },
+    });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({
+      'Idempotency-Key': 'example-key-00000001',
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    });
+  });
+
+  it('헤더가 없으면 기존과 같다 (본문이 없으면 Content-Type도 없다)', async () => {
+    const fetchMock = stubFetch(() => Promise.resolve(jsonResponse({ id: 1, name: 'a' })));
+
+    await sendJson('/api/x', ItemSchema, { method: 'POST' });
+
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({ Accept: 'application/json' });
+  });
+});
+
+describe('openEventStream (I6b)', () => {
+  it('2xx면 본문 스트림을 돌려주고 Accept: text/event-stream으로 요청한다', async () => {
+    const controller = new AbortController();
+    const fetchMock = stubFetch(() => Promise.resolve(new Response('data: x\n\n', { status: 200 })));
+
+    const body = await openEventStream('/api/stream', controller.signal);
+
+    expect(body).toBeInstanceOf(ReadableStream);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/stream');
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual({ headers: { Accept: 'text/event-stream' }, signal: controller.signal });
+  });
+
+  it('2xx가 아니면 JSON 오류 본문을 읽어 kind=http 오류를 던진다', async () => {
+    stubFetch(() => Promise.resolve(jsonResponse({ error: { code: 'GENERATION_NOT_FOUND', message: 'Generation not found' } }, 404)));
+
+    const error = await catchClientError(() => openEventStream('/api/stream', new AbortController().signal));
+
+    expect(error).toMatchObject({ kind: 'http', status: 404 });
+    expect(error.apiError?.error.code).toBe('GENERATION_NOT_FOUND');
+  });
+
+  it('오류 본문이 JSON이 아니어도 kind=http이다 (apiError 없음)', async () => {
+    stubFetch(() => Promise.resolve(new Response('upstream down', { status: 502 })));
+
+    const error = await catchClientError(() => openEventStream('/api/stream', new AbortController().signal));
+
+    expect(error).toMatchObject({ kind: 'http', status: 502, apiError: undefined });
+  });
+
+  it('연결 실패는 kind=network이고 원인을 cause로 보존한다', async () => {
+    const cause = new TypeError('Failed to fetch');
+    stubFetch(() => Promise.reject(cause));
+
+    const error = await catchClientError(() => openEventStream('/api/stream', new AbortController().signal));
+
+    expect(error.kind).toBe('network');
+    expect(error.cause).toBe(cause);
+  });
+
+  it('본문이 없는 2xx 응답은 kind=schema이다', async () => {
+    stubFetch(() => Promise.resolve(new Response(null, { status: 200 })));
+
+    const error = await catchClientError(() => openEventStream('/api/stream', new AbortController().signal));
+
+    expect(error.kind).toBe('schema');
   });
 });

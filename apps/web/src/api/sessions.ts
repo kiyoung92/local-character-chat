@@ -2,14 +2,15 @@ import { SessionListResponseSchema, SessionMessageListResponseSchema, SessionSch
 import type {
   CharacterId,
   CreateSessionRequest,
+  MessageId,
   Session,
   SessionId,
   SessionListResponse,
   SessionMessageListResponse,
   UpdateSessionRequest,
 } from '@lcc/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { QueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 
 import { charactersQueryKey, retryUnlessNotFound } from './characters';
 import { fetchJson, sendJson, sendNoContent } from './client';
@@ -75,8 +76,32 @@ export function fetchSession(id: SessionId, signal?: AbortSignal): Promise<Sessi
   return fetchJson(sessionPath(id), SessionSchema, signalOption(signal));
 }
 
-export function fetchSessionMessages(id: SessionId, signal?: AbortSignal): Promise<SessionMessageListResponse> {
-  return fetchJson(`${sessionPath(id)}/messages`, SessionMessageListResponseSchema, signalOption(signal));
+export interface SessionMessagesPageParams {
+  // 이 메시지보다 오래된 페이지 (생략 = 최신 페이지)
+  readonly before?: MessageId;
+  // 페이지 크기 (생략 = 서버 기본값 50)
+  readonly limit?: number;
+}
+
+export function sessionMessagesPagePath(id: SessionId, params: SessionMessagesPageParams = {}): string {
+  const search = new URLSearchParams();
+  if (params.before !== undefined) {
+    search.set('before', params.before);
+  }
+  if (params.limit !== undefined) {
+    search.set('limit', String(params.limit));
+  }
+  const query = search.toString();
+  const base = `${sessionPath(id)}/messages`;
+  return query === '' ? base : `${base}?${query}`;
+}
+
+export function fetchSessionMessages(
+  id: SessionId,
+  params: SessionMessagesPageParams = {},
+  signal?: AbortSignal,
+): Promise<SessionMessageListResponse> {
+  return fetchJson(sessionMessagesPagePath(id, params), SessionMessageListResponseSchema, signalOption(signal));
 }
 
 export function useSessionsQuery(params: SessionListParams) {
@@ -95,10 +120,25 @@ export function useSessionQuery(id: SessionId) {
   });
 }
 
+// 페이지 매개변수: undefined = 최신 페이지, 그 외 = 그 메시지보다 오래된 페이지
+type MessagesPageParam = MessageId | undefined;
+export type SessionMessagePages = InfiniteData<SessionMessageListResponse, MessagesPageParam>;
+
+// 활성 경로 메시지 (DQ3-A). pages[0]이 최신 페이지이고 뒤로 갈수록 오래된 페이지다.
+// "이전 메시지 더 보기"는 fetchNextPage로 nextBefore 이전 페이지를 더한다 (nextBefore가 null이면 더 없음).
+// 다시 불러오기(refetch)는 최신 페이지부터 차례로 같은 수의 페이지를 새 nextBefore로 다시 읽는다.
 export function useSessionMessagesQuery(id: SessionId) {
-  return useQuery({
+  return useInfiniteQuery<
+    SessionMessageListResponse,
+    Error,
+    SessionMessagePages,
+    ReturnType<typeof sessionMessagesQueryKey>,
+    MessagesPageParam
+  >({
     queryKey: sessionMessagesQueryKey(id),
-    queryFn: ({ signal }) => fetchSessionMessages(id, signal),
+    queryFn: ({ signal, pageParam }) => fetchSessionMessages(id, pageParam === undefined ? {} : { before: pageParam }, signal),
+    initialPageParam: undefined,
+    getNextPageParam: (lastPage) => lastPage.nextBefore ?? undefined,
     retry: retryUnlessNotFound,
   });
 }

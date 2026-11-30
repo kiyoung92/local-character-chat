@@ -174,21 +174,19 @@ export const SessionMessageSchema = z.object({
   content: z.string(),
   status: MessageStatusSchema,
   modelProfileId: ModelProfileIdSchema.nullable(),
-  // 완료된 assistant 응답의 종료 사유 (그 외 null). 'length'면 최대 길이에서 끊긴 응답이다.
-  // 서버는 항상 보낸다. default(null)은 I6a 이전 형태의 응답(필드 없음)을 읽는 클라이언트 호환용이다
-  finishReason: FinishReasonSchema.nullable().default(null),
+  // 완료된 assistant 응답의 종료 사유 (그 외 null). 'length'면 최대 길이에서 끊긴 응답이다 (서버는 항상 보낸다)
+  finishReason: FinishReasonSchema.nullable(),
   // 실패(failed) 메시지의 실패 코드 (그 외 null)
-  errorCode: GenerationErrorCodeSchema.nullable().default(null),
+  errorCode: GenerationErrorCodeSchema.nullable(),
   createdAt: z.iso.datetime({ offset: true }),
   editedAt: z.iso.datetime({ offset: true }).nullable(),
 });
 export type SessionMessage = z.infer<typeof SessionMessageSchema>;
 
 // 활성 경로의 한 페이지를 루트 쪽부터 시간 순으로 담는다 (페이지 안에서 오래된 것이 먼저).
-// nextBefore = 더 오래된 페이지를 읽을 before 값 (items[0].id). 루트까지 다 읽었으면 null.
-// nextBefore의 default(null)은 필드가 없는 이전 형태 응답과의 호환용이다 (서버는 항상 보낸다)
+// nextBefore = 더 오래된 페이지를 읽을 before 값 (items[0].id). 루트까지 다 읽었으면 null (서버는 항상 보낸다)
 export const SessionMessageListResponseSchema = z.object({
   items: z.array(SessionMessageSchema).readonly(),
-  nextBefore: MessageIdSchema.nullable().default(null),
+  nextBefore: MessageIdSchema.nullable(),
 });
 export type SessionMessageListResponse = z.infer<typeof SessionMessageListResponseSchema>;

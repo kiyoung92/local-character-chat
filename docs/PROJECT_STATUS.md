@@ -4,10 +4,10 @@
 
 ## 현재 목표
 
-- **M0·M0 보강·공개 저장소 전환 보강 커밋 완료**. **M1 대화 진행 중**: 소유자가 M1 범위와 동작 결정 D1~D16을 확정했고(권장안 전부 수락, PR마다 확인), 7개 PR로 나눠 진행한다. I1(웹 UI 기반, 이슈 #3 / PR #4), I2(변경 요청 가드 + 페르소나, 이슈 #5 / PR #6), I3(캐릭터 CRUD, 이슈 #7 / PR #8), I4(세션·모델 선택, 이슈 #9 / PR #10), I5(컨텍스트 빌더, 이슈 #11 / PR #12)는 병합되었다. **I6(채팅 스트리밍)은 두 PR로 나눈다** (소유자 결정 D-SPLIT): **I6a**(백엔드 + 공유 계약, 브랜치 `feature/m1-chat-streaming-api`)는 검증 완료·PR 게시 대기이고, **I6b**(웹 UI)는 계획이다 (I6a 병합 뒤). 계획은 아래 "M1 계획".
+- **M0·M0 보강·공개 저장소 전환 보강 커밋 완료**. **M1 대화 진행 중**: 소유자가 M1 범위와 동작 결정 D1~D16을 확정했고(권장안 전부 수락, PR마다 확인), 7개 PR로 나눠 진행한다. I1(웹 UI 기반, 이슈 #3 / PR #4), I2(변경 요청 가드 + 페르소나, 이슈 #5 / PR #6), I3(캐릭터 CRUD, 이슈 #7 / PR #8), I4(세션·모델 선택, 이슈 #9 / PR #10), I5(컨텍스트 빌더, 이슈 #11 / PR #12)는 병합되었다. **I6(채팅 스트리밍)은 두 PR로 나눈다** (소유자 결정 D-SPLIT): **I6a**(백엔드 + 공유 계약, 이슈 #13 / PR #14)는 병합되었고, **I6b**(웹 UI, 브랜치 `feature/m1-chat-streaming-web`)는 검증 완료·PR 게시 대기이다. 다음은 I7. 계획은 아래 "M1 계획".
 - 커밋: 공개 저장소에는 전체 이력이 **하나의 초기 커밋**으로 합쳐져 게시되었다. M0 / M0 보강 / 공개 준비 단계 구분은 `docs/features`의 기능 기록에만 남아 있다. 해시는 문서에 적지 않는다.
 - 2026-11-29: GitHub 협업 설정(이슈·PR 템플릿, `SECURITY.md`, 브랜치 모델) 완료, 이슈 #1 / PR #2(feature → develop)로 게시, 저장소 설정 적용 완료 ([ADR-021](DECISIONS.md)).
-- 기능 기록: [M1 채팅 스트리밍 백엔드·계약](features/2026-11-30-m1-chat-streaming-api.md), [M1 컨텍스트 빌더](features/2026-11-30-m1-context-builder.md), [M1 세션·모델 선택](features/2026-11-29-m1-sessions-models.md), [M1 캐릭터 CRUD](features/2026-11-29-m1-character-crud.md), [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md), [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md), [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md), [M0 기반](features/2026-11-29-m0-foundation.md), [M0 보강](features/2026-11-29-m0-hardening.md), [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md)
+- 기능 기록: [M1 채팅 스트리밍 웹 UI](features/2026-11-30-m1-chat-streaming-web.md), [M1 채팅 스트리밍 백엔드·계약](features/2026-11-30-m1-chat-streaming-api.md), [M1 컨텍스트 빌더](features/2026-11-30-m1-context-builder.md), [M1 세션·모델 선택](features/2026-11-29-m1-sessions-models.md), [M1 캐릭터 CRUD](features/2026-11-29-m1-character-crud.md), [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md), [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md), [GitHub 협업 설정](features/2026-11-29-github-collaboration-setup.md), [M0 기반](features/2026-11-29-m0-foundation.md), [M0 보강](features/2026-11-29-m0-hardening.md), [공개 저장소 전환 보강](features/2026-11-29-public-release-hardening.md)
 
 > **로컬 DB 리셋 필요**: `0001_init`이 초기 M0 구현 이후 재작성되었으므로 기존 로컬 DB 볼륨은 한 번 초기화해야 한다 (`docker compose down -v` 또는 `docker volume rm lcc_pgdata`, 이후 `make up && make migrate && make seed && make topics`). [RUNBOOK](design/RUNBOOK.md) 참고.
 
@@ -18,7 +18,7 @@
 | M0 기반 | 모노레포, 엄격 TS/ESLint, docker compose(postgres/kafka, kafka-ui는 선택), Drizzle 스키마·마이그레이션, env/설정 zod 검증, models.yaml 로더, api/worker/web 골격, /api/health(Postgres·Kafka·Ollama), Fake 어댑터, Makefile, lefthook, 테마 토글 | typecheck·lint·test 통과, /health 정상, QA 통과 | 완료 (단일 초기 커밋에 포함) |
 | M0 보강 | M0 리뷰 지적 사항 반영 (Host 허용 목록, kafka-ui opt-in, DB 인덱스·제약·트리거, pool 타임아웃, drift 검사 등) | 재검증 통과 | 완료 (단일 초기 커밋에 포함) |
 | 공개 저장소 전환 보강 | 개인 정보 제거, 포트 env화, 루프백 바인딩 고정, 웹 루트 `.env` 단일 로딩, `.gitignore` 강화 ([ADR-020](DECISIONS.md)) | 테스트·코드 리뷰·보안 리뷰 통과, 히스토리 재작성 | 완료 (단일 초기 커밋에 포함) |
-| M1 대화 | 캐릭터·페르소나 CRUD, 세션, Ollama 스트리밍, 취소·재개, 모델 선택. UI 스택 전환 ([ADR-011](DECISIONS.md)) | 끊김·취소 통합 테스트 통과 | 진행 중 (I1~I5 병합됨, I6a 검증 완료·PR 게시 대기, I6b 계획) |
+| M1 대화 | 캐릭터·페르소나 CRUD, 세션, Ollama 스트리밍, 취소·재개, 모델 선택. UI 스택 전환 ([ADR-011](DECISIONS.md)) | 끊김·취소 통합 테스트 통과 | 진행 중 (I1~I6a 병합됨, I6b 검증 완료·PR 게시 대기, I7 계획) |
 | M2 분기 | 재생성·수정·분기 전환 UI | 분기 경로 단위 테스트 | 계획 |
 | M3 이벤트 | outbox, Kafka, 멱등 consumer, retry/DLQ, TraceWriter, 디버그 패널 | 중복 이벤트·장애 주입 테스트 | 계획 |
 | M4 기억 | 청크·임베딩, 계층 요약, 사실 추출, 하이브리드 검색, GPU 스케줄러 | eval 기억 회상 기준선 | 계획 |
@@ -38,8 +38,8 @@
 | I3 character-crud | 캐릭터 CRUD, 불변 버전 발행(409), 서버 토큰 추정(`@huggingface/tokenizers`), 편집기·상세·삭제·홈 그리드, 본문 한도 4 MiB, 마이그레이션 없음 ([ADR-027](DECISIONS.md)~[ADR-030](DECISIONS.md), [기록](features/2026-11-29-m1-character-crud.md)) | 완료 (병합됨, 이슈 #7 / PR #8) |
 | I4 sessions-models | 세션 생성·조회·수정·삭제(`/api/sessions`), 첫 인사 원문 메시지 저장, `GET /api/models`, "새 대화" 대화상자·대화 화면(`/sessions/$id`)·홈 "최근 대화", 마이그레이션 없음 ([ADR-031](DECISIONS.md)~[ADR-033](DECISIONS.md), [기록](features/2026-11-29-m1-sessions-models.md)) | 완료 (병합됨, 이슈 #9 / PR #10) |
 | I5 context-builder | 컨텍스트 빌더(`apps/api/src/chat-context`, 순수 함수, 슬롯 ①②④⑥⑦), 플랫폼 템플릿 ko/en/ja, 초과 시 오래된 메시지 제외·`context_overflow`, 읽기 경로 `getChatContextSource`, 활성 경로 CTE의 `CYCLE` 제거. 마이그레이션·새 의존성·API 변경 없음 ([ADR-034](DECISIONS.md), [기록](features/2026-11-30-m1-context-builder.md)) | 완료 (병합됨, 이슈 #11 / PR #12) |
-| I6a chat-streaming-api | 채팅 스트리밍 백엔드·계약: `POST /api/sessions/:id/messages`(생성 시작, `Idempotency-Key`), `GET /api/generations/:id/stream`(SSE), Ollama `/api/chat` 어댑터, 인메모리 버퍼·러너, 마이그레이션 `0004`(`idempotency_keys`, `messages.error_code`, CHECK, 부분 인덱스), 메시지 목록 페이지네이션(breaking), 환경 변수 3개. 새 의존성 없음 ([ADR-035](DECISIONS.md)~[ADR-037](DECISIONS.md), [기록](features/2026-11-30-m1-chat-streaming-api.md)) | 검증 완료, PR 게시 대기 |
-| I6b chat-streaming-web | 웹 UI: 입력창(DQ4), 스트리밍 표시, D13 안내(DQ5), 실패·취소·차단 렌더링, 409/422/404 처리, 새로고침 후 재연결, 이전 메시지 더 보기(DQ3), 미설치 모델 보내기 비활성화(DQ2). QA 필요 | 계획 |
+| I6a chat-streaming-api | 채팅 스트리밍 백엔드·계약: `POST /api/sessions/:id/messages`(생성 시작, `Idempotency-Key`), `GET /api/generations/:id/stream`(SSE), Ollama `/api/chat` 어댑터, 인메모리 버퍼·러너, 마이그레이션 `0004`(`idempotency_keys`, `messages.error_code`, CHECK, 부분 인덱스), 메시지 목록 페이지네이션(breaking), 환경 변수 3개. 새 의존성 없음 ([ADR-035](DECISIONS.md)~[ADR-037](DECISIONS.md), [기록](features/2026-11-30-m1-chat-streaming-api.md)) | 완료 (병합됨, 이슈 #13 / PR #14) |
+| I6b chat-streaming-web | 웹 UI: 입력창(DQ4), 스트리밍 표시, D13 안내(DQ5), 실패·취소·차단 렌더링, 409/422/404 처리, 새로고침 후 재연결, 이전 메시지 더 보기(DQ3), 미설치 모델 보내기 비활성화(DQ2), 공유 응답 스키마 `.nullable()` 조이기. 새 의존성·마이그레이션 없음. QA 필요 ([기록](features/2026-11-30-m1-chat-streaming-web.md)) | 검증 완료, PR 게시 대기 |
 | I7 generation-cancel-resume | 취소·재개, 연결 끊김 유예 ([ADR-023](DECISIONS.md)) | 계획 |
 
 ### 문서 모순 (분석에서 발견, 이후 PR에서 해소)
@@ -56,7 +56,9 @@
 
 ## 최근 완료
 
-- 2026-11-30: **M1 PR6a(I6a, 채팅 스트리밍 백엔드·계약) 검증 완료, PR 게시 대기** (수정 1회 / 최대 5회). `make test` 123 파일 / 3494 테스트 통과(건너뜀 없음, typecheck·lint·`make db-drift`·build 통과), QA 불필요(UI 없음, I6b에서 실행), 코드 리뷰 1·2라운드 `No blocking findings`, 보안 리뷰 1·2라운드 `No security blockers`, DB 리뷰 1·2라운드 `No DB blockers`. 1라운드의 LOW 지적(CR-1, CR-3, CR-4, SEC-1, DB-1, CR-5, DB-2)을 모두 수정했고 2라운드 LOW 2건(종료 중 503이 내부 오류로 로깅됨, 낡은 `finish_reason` 주석)도 수정했다. AC21 측정: 컨텍스트 읽기+빌드 p95 최대 69 ms(< 200 ms)라 워커 스레드·① 캐시는 추가하지 않았다. 상세 [M1 채팅 스트리밍 백엔드·계약](features/2026-11-30-m1-chat-streaming-api.md).
+- 2026-11-30: **M1 PR6b(I6b, 채팅 스트리밍 웹 UI) 검증 완료, PR 게시 대기** (수정 1회 / 최대 5회). `make test` 131 파일 / 3719 테스트 통과(297 s, 건너뜀 없음, 웹 29 파일 / 827 테스트, typecheck·lint·build 통과). 브라우저 QA 1라운드 `PASS`(F1 LOW, F2 MEDIUM) → 수정 후 2라운드 재확인 `PASS`(axe 위반 0, 라이트·다크). 코드 리뷰 1·2라운드 `No blocking findings`(CR-1~CR-7 모두 수정). 보안·DB 리뷰는 불필요(웹 + 공유 응답 스키마 조이기). QA 수치: `prompt_eval_count`는 캐시된 토큰을 포함, 실제/추정 비율(`prompt_eval_count` ÷ 추정치) 0.88~0.99, 즉 추정치가 실제보다 1~12% 많다. 상세 [M1 채팅 스트리밍 웹 UI](features/2026-11-30-m1-chat-streaming-web.md).
+- 2026-11-30: **M1 PR6a(I6a) 병합** (이슈 #13 / PR #14).
+- ~~2026-11-30: **M1 PR6a(I6a, 채팅 스트리밍 백엔드·계약) 검증 완료, PR 게시 대기** (수정 1회 / 최대 5회). `make test` 123 파일 / 3494 테스트 통과(건너뜀 없음, typecheck·lint·`make db-drift`·build 통과), QA 불필요(UI 없음, I6b에서 실행), 코드 리뷰 1·2라운드 `No blocking findings`, 보안 리뷰 1·2라운드 `No security blockers`, DB 리뷰 1·2라운드 `No DB blockers`. 1라운드의 LOW 지적(CR-1, CR-3, CR-4, SEC-1, DB-1, CR-5, DB-2)을 모두 수정했고 2라운드 LOW 2건(종료 중 503이 내부 오류로 로깅됨, 낡은 `finish_reason` 주석)도 수정했다. AC21 측정: 컨텍스트 읽기+빌드 p95 최대 69 ms(< 200 ms)라 워커 스레드·① 캐시는 추가하지 않았다. 상세 [M1 채팅 스트리밍 백엔드·계약](features/2026-11-30-m1-chat-streaming-api.md).~~ 대체됨 (2026-11-30, 위 "I6a 병합" 항목)
 - 2026-11-30: **M1 PR5(I5, 컨텍스트 빌더) 병합** (이슈 #11 / PR #12).
 - ~~2026-11-30: **M1 PR5(I5, 컨텍스트 빌더) 검증 완료, PR 게시 대기** (수정 1회 / 최대 5회). `make test` 105 파일 / 2983 테스트 통과(건너뜀 없음), QA 불필요(UI 없음), 보안 리뷰 불필요(엔드포인트·설정·의존성 변경 없음), 코드 리뷰 1라운드·2라운드 `No blocking findings`, DB 리뷰 1라운드·2라운드 `No DB blockers`. 1라운드의 DB-1(MEDIUM, 활성 경로 CTE `CYCLE` O(n²))을 수정해 10,000개 메시지 5.6 s / 임시 약 1.9 GB → 62 ms로 줄였다. 상세 [M1 컨텍스트 빌더](features/2026-11-30-m1-context-builder.md).~~ 대체됨 (2026-11-30, 위 "I5 병합" 항목)
 - 2026-11-30: **M1 PR4(I4, 세션·모델 선택) 병합** (이슈 #9 / PR #10).
@@ -75,9 +77,8 @@
 
 ## 다음 할 일
 
-1. **I6a** 마무리: 이슈·PR 게시를 소유자에게 요청 (게시는 명시적 요청 시에만, 브랜치 `feature/m1-chat-streaming-api`). **마이그레이션 `0004`가 있으므로** 병합 후 로컬에서 api를 멈추고 `make migrate`를 실행한다 ([로컬 실행 가이드](design/RUNBOOK.md#채팅-스트리밍-운영-m1-i6a)).
-2. **I6b** 웹 UI (I6a 병합 뒤 새 브랜치): 입력창, 스트리밍, 오류·제외 안내, 이전 메시지 더 보기, 미설치 모델 비활성화. 반드시 공유 스키마의 `.nullable().default(null)`을 `.nullable()`로 조이고 웹 픽스처·고정 테스트를 함께 갱신한다 (아래 "I6a 후속 작업"). QA 필요 (개발 서버 프록시 경유로 중간 상태 2개 이상, `prompt_eval_count`·`prompt_eval_cached_count` 숫자 기록, 375px·키보드·axe).
-3. **I7** 취소·재개, 연결 끊김 유예 ([ADR-023](DECISIONS.md)). 필요하면 `messages_finish_reason_status_check` 완화.
+1. **I6b** 마무리: 이슈·PR 게시를 소유자에게 요청 (게시는 명시적 요청 시에만, 브랜치 `feature/m1-chat-streaming-web`). 마이그레이션·환경 변수 변경 없음.
+2. **I7** 취소·재개, 연결 끊김 유예 ([ADR-023](DECISIONS.md)): 취소 엔드포인트와 중지 버튼, `cancelled` 발생·부분 저장, `Last-Event-ID` 재개. 필요하면 `messages_finish_reason_status_check` 완화. 웹은 `cancelled`/`blocked` 렌더링이 이미 있다.
 
 ## 블로커
 
@@ -166,7 +167,7 @@ I6a 리뷰·구현에서 도출. 태그는 처리 예정 시점이다.
 
 | 태그 | 내용 |
 |---|---|
-| **I6b (필수)** | 공유 스키마 `SessionMessageSchema.finishReason`/`errorCode`와 `SessionMessageListResponseSchema.nextBefore`가 웹 기존 테스트 호환을 위해 `.nullable().default(null)`이다 (코드 리뷰 CR-2). I6b에서 웹 픽스처(`apps/web/test/support.tsx`의 `makeSessionMessage`, 가짜 API, `session-page.test.tsx`)를 새 계약에 맞게 갱신한 뒤 `.nullable()`로 조이고, 이를 고정하는 `packages/shared/test/sessions.test.ts`의 테스트("필드가 없으면 null로 파싱")도 함께 바꾼다 |
+| I6b | ~~공유 스키마 `SessionMessageSchema.finishReason`/`errorCode`와 `SessionMessageListResponseSchema.nextBefore`가 웹 기존 테스트 호환을 위해 `.nullable().default(null)`이다 (코드 리뷰 CR-2). I6b에서 웹 픽스처(`apps/web/test/support.tsx`의 `makeSessionMessage`, 가짜 API, `session-page.test.tsx`)를 새 계약에 맞게 갱신한 뒤 `.nullable()`로 조이고, 이를 고정하는 `packages/shared/test/sessions.test.ts`의 테스트("필드가 없으면 null로 파싱")도 함께 바꾼다~~ **해소됨 (I6b, 2026-11-30)**: 세 필드를 `.nullable()`로 조였고 웹 픽스처(`makeSessionMessage`, 메시지 스텁)와 `packages/shared/test/sessions.test.ts`를 갱신했다. 누락은 이제 거부된다 ([기능 기록](features/2026-11-30-m1-chat-streaming-web.md)) |
 | 후속 (DB-3) | `idempotency_keys`에 TTL·정리가 없다 (대략 10만 건당 35 MB, soft delete된 세션의 행은 cascade되지 않음). 정리 작업에는 `created_at`(또는 `(owner_id, created_at)`) 인덱스가 필요하다. M7 Purger와 함께 검토 |
 | **M5 hard gate** | 리터럴 특수 토큰(`<\|im_start\|>`, `<start_of_turn>`, `[INST]`, `<s>` 등)을 신뢰할 수 없는 카드를 가져오기 **전에** 조립 단계에서 무력화한다 (여는 `<`/`[` 뒤 U+200B, DB는 원문). 가져오기 시 경고와 스텁 테스트, [ADR-037](DECISIONS.md) 갱신. M5 인수 기준에 추가 |
 | 후속 | `before` 위치 확인 쿼리가 O(distance)다 (10,000개 사슬 최악 약 38 ms). **메시지가 100,000개를 넘는 세션**이 생기면 깊이 컬럼 도입 또는 선형 세션에서 검증 생략을 재검토 |
@@ -174,8 +175,22 @@ I6a 리뷰·구현에서 도출. 태그는 처리 예정 시점이다.
 | LOW | 종료 시 읽지 않고 버티는(stalled) SSE 클라이언트: `closeAll`이 `raw.end()`를 호출하지만 쓰기 대기가 `drain`을 기다릴 수 있어 Node가 소켓을 닫는 것에 의존한다. 통합 테스트가 5초 안에 종료됨을 확인하므로 허용. 다른 클라이언트·프록시에서의 동작은 미확인 |
 | 참고 | 전역 동시 스트림 상한이 없다 (생성당 구독자만 10명). 로컬 단일 사용자 전제로 허용 (보안 리뷰 비차단). 로컬 프로세스의 Origin 위조는 위협 모델 밖 |
 | M2 | 메시지 물리 삭제가 생기면 `idempotency_keys`의 메시지 id가 오래될 수 있다 (재전송 응답의 id로 스트림이 404이면 웹이 목록을 새로 읽는다). 키 테이블과 메시지의 관계(FK 또는 경로 검증)를 M2에서 재검토 |
-| 후속 | 다중 인스턴스(Redis Streams 버퍼), thinking 모델 지원(현재 `thinking` 필드를 버려 유휴 타이머를 늘리지 못함), `prompt_eval_count`가 캐시된 토큰을 포함하는지(I6b QA에서 연속 전송 두 번의 숫자 기록) |
+| 후속 | 다중 인스턴스(Redis Streams 버퍼), thinking 모델 지원(현재 `thinking` 필드를 버려 유휴 타이머를 늘리지 못함). ~~`prompt_eval_count`가 캐시된 토큰을 포함하는지~~ **해소됨 (I6b QA)**: 포함한다 |
 | 확인 | Host 421을 `fetch`로는 재현할 수 없어(undici가 `Host`를 덮어씀) 통합 테스트는 `node:http`를 쓴다. 느린 SSE 독자의 실제 소켓 배압, 퇴거 뒤 404 종단 간, DB 다운 상태의 전체 앱 부팅 스윕은 자동 테스트 공백이다 |
+
+### I6b 후속 작업
+
+I6b 리뷰·QA에서 도출. 태그는 처리 예정 시점이다.
+
+| 태그 | 내용 |
+|---|---|
+| LOW (선택) | (a) 목록 새로 읽기가 진행 중인 "이전 메시지 더 보기"를 조용히 취소할 수 있다 (다시 클릭하면 동작). 선택 보정: 페이지가 늘지 않았으면 "읽지 않음"으로 취급 |
+| LOW (선택) | (b) POST 응답보다 먼저 붙은 스트림이 이미 끝난 좁은 경로에서 `send`가 방금 설정된 완료 안내를 비울 수 있다 |
+| 후속 (백엔드, F4) | `PATCH /api/sessions/:id`가 설치되지 않은 모델을 받아들인다 (UI 선택기가 막음). 서버 검증은 별도 결정이 필요하며 DQ2 전송 차단은 유지 |
+| 운영 메모 | 긴 프롬프트(약 14.7k 토큰)의 첫 토큰이 약 101 s로 `GENERATION_START_TIMEOUT_MS` 기본 120 s에 근접했다. 큰 컨텍스트 모델을 쓰면 값을 올린다 (상한 300000, [RUNBOOK](design/RUNBOOK.md#채팅-스트리밍-운영-m1-i6a)) |
+| 확인 | 실제 IME 조합 중 Enter, 실제 터치 Enter, `cancelled`/`blocked`의 브라우저 렌더링, 375px 매우 긴 공백 없는 텍스트는 확인하지 못했다 (jsdom 모의와 단위 테스트만). I7에서 `cancelled`가 생기면 함께 확인 |
+| 참고 | web 번들 500 kB 청크 경고는 기존부터 있다 (I6b 후 558 kB, 빌드는 통과). 코드 분할 검토 |
+| 참고 | QA 수치: `prompt_eval_count`는 캐시된 토큰을 포함, 실제/추정 비율(`prompt_eval_count` ÷ 추정치) 0.88~0.99, 즉 추정치가 실제보다 1~12% 많다 ([LLM·모델](design/LLM_AND_MODELS.md#ollama-apichat-어댑터-m1-i6a-as-built)) |
 
 ### 기타
 
@@ -214,6 +229,7 @@ I6a 리뷰·구현에서 도출. 태그는 처리 예정 시점이다.
 | 2026-11-30 | M1 I5 2회차 (수정 반영): `make test` / 리뷰 | 105 파일 / 2983 테스트 통과. 코드 재검토 `No blocking findings`(LOW 1: 테스트 단언 조이기, 적용됨), DB 재검토 `No DB blockers`(LOW: 재귀 항이 전체 행을 들고 다님·`count(*)` 전체 훑기, 후속). 이후 단언만 조이며 수는 그대로 ([기록](features/2026-11-30-m1-context-builder.md)) |
 | 2026-11-30 | M1 I6a 1회차: `make test` / 리뷰 | 122 파일 / 3458 테스트 통과(typecheck·lint·`make db-drift`·build 통과). 코드 `No blocking findings`, 보안 `No security blockers`, DB `No DB blockers`. LOW 지적 모두 수정하기로 결정 (CR-1 검증 순서 주석, CR-3 타임아웃 상한 300000, CR-4 종료 구간 503, SEC-1 NUL, DB-1 `finish_reason` CHECK, CR-5, DB-2 업그레이드 테스트) |
 | 2026-11-30 | M1 I6a 2회차 (수정 반영): `make test` / 리뷰 | 123 파일 / 3494 테스트 통과(286 s, 건너뜀 없음, 2회차 LOW 수정 포함 최종), typecheck·lint·`make db-drift`·build 통과. 코드 재검토 `No blocking findings`(LOW 2건 수정: 종료 중 503이 내부 오류로 로깅됨 → 예외 필터가 `SERVICE_UNAVAILABLE`은 오류 로그를 건너뜀 + `apps/api/test/api-exception-log.test.ts`, 낡은 `finish_reason` 주석), 보안 재검토 `No security blockers`, DB 재검토 `No DB blockers`. QA는 UI 변경이 없어 불필요 ([기록](features/2026-11-30-m1-chat-streaming-api.md)) |
+| 2026-11-30 | M1 I6b 1·2회차 (수정 1회): `make test` / QA / 리뷰 | 1회차 130 파일 / 3686 테스트(웹 794), 수정 반영 후 **131 / 3719**(웹 827, 297 s) 통과, typecheck·lint·build 통과. QA 1라운드 `PASS`(F1 LOW, F2 MEDIUM) → 2라운드 `PASS`(axe 0). 코드 1·2라운드 `No blocking findings`(CR-1~CR-7 수정, 선택 LOW 2건 후속). 보안·DB 불필요 ([기록](features/2026-11-30-m1-chat-streaming-web.md)) |
 
 ## 미해결 질문
 

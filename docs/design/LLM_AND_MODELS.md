@@ -98,7 +98,7 @@ M1 I5는 위 표의 슬롯 중 **①②④⑥⑦**을 구현한다 (③ 요약, 
 - 진행 줄: `{ model, created_at, message: { role, content }, done: false }`. `think: false`에서는 `thinking` 필드가 없다 (로컬 Ollama 0.40.18에서 관찰). `thinking`이 오면 **버리고** 유휴 타이머도 갱신하지 않는다. `message.content !== ''`이면 토큰 청크가 된다.
 - 마지막 줄: `{ ..., message: { content: '' }, done: true, done_reason, total_duration, load_duration, prompt_eval_count, prompt_eval_cached_count, prompt_eval_duration, eval_count, eval_duration }` (duration은 나노초). 관찰: `num_predict`에 닿으면 `done_reason`은 `length`.
 - `finishReason`: `done_reason === 'length'`이면 `length`, 그 외는 `stop`.
-- 사용량: `promptTokens = prompt_eval_count ?? null`, `promptCachedTokens = prompt_eval_cached_count ?? null`, `completionTokens = eval_count ?? 0`, `promptEvalMs`/`evalMs`/`totalMs` = `round(ns / 1e6)` 또는 `null`. `messages.prompt_tokens`에는 `prompt_eval_count`를 **그대로** 저장하고 캐시 수는 로그에만 남는다. **`prompt_eval_count`가 캐시된 토큰을 포함하는지는 미검증**이다 (한 번만 호출해 확인하지 못함, I6b QA가 연속 전송 두 번의 값을 숫자로만 기록).
+- 사용량: `promptTokens = prompt_eval_count ?? null`, `promptCachedTokens = prompt_eval_cached_count ?? null`, `completionTokens = eval_count ?? 0`, `promptEvalMs`/`evalMs`/`totalMs` = `round(ns / 1e6)` 또는 `null`. `messages.prompt_tokens`에는 `prompt_eval_count`를 **그대로** 저장하고 캐시 수는 로그에만 남는다. **`prompt_eval_count`는 캐시된 토큰을 포함한다** (I6b 브라우저 QA에서 실제 Ollama로 확인, 2026-11-30). 같은 QA에서 `prompt_eval_count` ÷ 빌더 추정치 비율은 **0.88~0.99**였다 (추정치가 실제보다 1~12% 많아 안전한 쪽이다). 약 14.7k 토큰 프롬프트의 첫 토큰까지는 약 101 s로 `GENERATION_START_TIMEOUT_MS` 기본 120 s에 근접했다 ([운영 메모](../PROJECT_STATUS.md#i6b-후속-작업)).
 - 파서 규칙: `TextDecoder({stream:true})`로 `\n` 분할(CR 제거, 빈 줄 건너뜀), 줄 하나가 1 MiB(문자)를 넘으면 `invalid_response`, 종료 줄 뒤에는 리더를 취소한다.
 
 **오류 분류** (`LlmChatError.failure`, 메시지는 고정된 일반 문구이며 Ollama 오류 본문·URL은 복사하지 않는다):
