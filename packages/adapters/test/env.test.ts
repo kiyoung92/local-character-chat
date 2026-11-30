@@ -48,6 +48,9 @@ describe('parseServerEnv: 기본값', () => {
       topicsConfigPath: path.resolve(ROOT, './config/topics.yaml'),
       tokenizerCacheDir: path.resolve(ROOT, './.cache/tokenizers'),
       healthTimeoutMs: 2000,
+      generationStartTimeoutMs: 120_000,
+      generationIdleTimeoutMs: 60_000,
+      sseHeartbeatIntervalMs: 15_000,
     });
   });
 
@@ -107,6 +110,31 @@ describe('parseServerEnv: 값 해석', () => {
     expect(parseOk({ ...VALID, HEALTH_TIMEOUT_MS: '100' }).healthTimeoutMs).toBe(100);
     expect(parseOk({ ...VALID, HEALTH_TIMEOUT_MS: '10000' }).healthTimeoutMs).toBe(10_000);
   });
+});
+
+describe('parseServerEnv: 채팅 생성 타임아웃과 하트비트 (I6, AC13/AC14)', () => {
+  const RANGES: readonly (readonly [string, 'generationStartTimeoutMs' | 'generationIdleTimeoutMs' | 'sseHeartbeatIntervalMs', number, number, number])[] = [
+    ['GENERATION_START_TIMEOUT_MS', 'generationStartTimeoutMs', 120_000, 1000, 300_000],
+    ['GENERATION_IDLE_TIMEOUT_MS', 'generationIdleTimeoutMs', 60_000, 1000, 300_000],
+    ['SSE_HEARTBEAT_INTERVAL_MS', 'sseHeartbeatIntervalMs', 15_000, 1000, 60_000],
+  ];
+
+  for (const [variable, field, defaultValue, min, max] of RANGES) {
+    it(`${variable}: 기본값 ${String(defaultValue)}, 경계 ${String(min)}~${String(max)}를 허용한다`, () => {
+      expect(parseOk(VALID)[field]).toBe(defaultValue);
+      expect(parseOk({ ...VALID, [variable]: '' })[field]).toBe(defaultValue);
+      expect(parseOk({ ...VALID, [variable]: String(min) })[field]).toBe(min);
+      expect(parseOk({ ...VALID, [variable]: String(max) })[field]).toBe(max);
+    });
+
+    it(`${variable}: 범위 밖·소수·숫자가 아닌 값은 변수 이름만 보고하고 값은 출력하지 않는다`, () => {
+      for (const bad of [String(min - 1), String(max + 1), '1500.5', 'fast', '-1']) {
+        expect(variablesOf(parseErr({ ...VALID, [variable]: bad })), bad).toEqual([variable]);
+      }
+      const secret = 'example-secret-value-xyz';
+      expect(JSON.stringify(parseErr({ ...VALID, [variable]: secret }))).not.toContain(secret);
+    });
+  }
 });
 
 describe('parseServerEnv: 잘못된 값', () => {

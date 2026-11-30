@@ -17,6 +17,20 @@ export const API_ERROR_CODES = {
   NOT_FOUND: 'NOT_FOUND',
   // 동시 변경 충돌 (409)
   CONFLICT: 'CONFLICT',
+  // 같은 대화에서 응답을 생성하는 중 (409)
+  GENERATION_IN_PROGRESS: 'GENERATION_IN_PROGRESS',
+  // 고정 슬롯만으로 모델 컨텍스트를 넘음 (422, 저장·LLM 호출 없음)
+  CONTEXT_OVERFLOW: 'CONTEXT_OVERFLOW',
+  // 같은 Idempotency-Key가 다른 대화/내용에 이미 쓰임 (422)
+  IDEMPOTENCY_KEY_REUSED: 'IDEMPOTENCY_KEY_REUSED',
+  // 대화의 모델 프로필이 레지스트리에서 사라짐 (422)
+  MODEL_NOT_AVAILABLE: 'MODEL_NOT_AVAILABLE',
+  // 생성 작업이 없거나 버퍼에서 이미 지워짐 (404)
+  GENERATION_NOT_FOUND: 'GENERATION_NOT_FOUND',
+  // 연결 수 상한 초과 (429)
+  TOO_MANY_REQUESTS: 'TOO_MANY_REQUESTS',
+  // 서버가 종료되는 중이라 새 전송/스트림을 받지 않음 (503)
+  SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
 } as const;
 export type KnownApiErrorCode = (typeof API_ERROR_CODES)[keyof typeof API_ERROR_CODES];
 

@@ -19,7 +19,8 @@ const CODE_BY_STATUS: Readonly<Record<number, string>> = {
   413: 'PAYLOAD_TOO_LARGE',
   415: API_ERROR_CODES.UNSUPPORTED_MEDIA_TYPE,
   422: 'UNPROCESSABLE_ENTITY',
-  429: 'TOO_MANY_REQUESTS',
+  429: API_ERROR_CODES.TOO_MANY_REQUESTS,
+  503: API_ERROR_CODES.SERVICE_UNAVAILABLE,
 };
 
 const INTERNAL_MESSAGE = 'Internal server error';
@@ -131,7 +132,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const mapped = mapException(exception);
-    if (mapped.status >= 500) {
+    // 종료 중 거부(503 SERVICE_UNAVAILABLE)는 의도된 응답이라 내부 오류로 기록하지 않는다
+    if (mapped.status >= 500 && mapped.body.error.code !== API_ERROR_CODES.SERVICE_UNAVAILABLE) {
       // 응답에는 내부 정보를 넣지 않고, 로그에도 요청 값이 섞일 수 있는 메시지/파라미터는 남기지 않는다
       this.logger.error(internalErrorLog(exception), 'request failed with an internal error');
     }

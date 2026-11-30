@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-30
 
-> 합의된 설계이며 대부분 아직 구현되지 않았다. 구현된 부분: 모델 레지스트리 로더(M0), 매크로 치환(I4), 컨텍스트 빌더 ①②④⑥⑦(I5, 아래 "구현 현황"). 모델 레지스트리는 `config/models.yaml` (zod 검증).
+> 합의된 설계이며 대부분 아직 구현되지 않았다. 구현된 부분: 모델 레지스트리 로더(M0), 매크로 치환(I4), 컨텍스트 빌더 ①②④⑥⑦(I5, 아래 "구현 현황"), **Ollama `/api/chat` 스트리밍 어댑터와 채팅 생성(I6a, 아래 "Ollama `/api/chat` 어댑터")**. 모델 레지스트리는 `config/models.yaml` (zod 검증).
 
 ## 모델 레지스트리 (`config/models.yaml`)
 
@@ -75,3 +75,48 @@ M1 I5는 위 표의 슬롯 중 **①②④⑥⑦**을 구현한다 (③ 요약, 
 | ja | ⑥ `postHistory` | {{char}}の次の返答を日本語で書いてください。{{char}}の視点で台詞と行動を描写し、返答は三段落以内に収めてください。 |
 
 한국어 머리말은 코드 리뷰(CR-2)에서 `{{char}}로서만`이 받침 있는 이름 뒤에서 어색하다는 지적에 따라 `{{char}}의 입장에서만`으로 바꿨다.
+
+### Ollama `/api/chat` 어댑터 (M1 I6a, as built)
+
+`LlmProvider.chat`의 Ollama 구현이다 (`packages/adapters/src/ollama/`: `ollama-llm-provider.ts`의 `OllamaLlmProvider`, `ollama-http-client.ts`의 `chatStream`, `ollama-chat.ts`의 요청 본문 빌더·NDJSON 스키마·파서, `llm-chat-error.ts`의 `LlmChatError`). api는 `LLM_PROVIDER` 토큰(`apps/api/src/infra/llm.module.ts`)으로 주입한다. 결정은 [ADR-035](../DECISIONS.md).
+
+**요청**: `POST {OLLAMA_BASE_URL}/api/chat`, 헤더 `content-type: application/json`, `accept: application/x-ndjson`. 본문:
+
+| 필드 | 값 |
+|---|---|
+| `model` | 프로필의 모델 태그 |
+| `messages` | 컨텍스트 빌더의 `[{role, content}]` 그대로 (**구조화된 메시지만**: `prompt`, `raw`, `template`, `system`, `keep_alive` 없음) |
+| `stream` | `true` |
+| `think` | 프로필에 `think`가 있을 때만 (`qwen3-8b`는 `false`) |
+| `options.num_ctx` | 컨텍스트의 `numCtx` (= 프로필 `num_ctx`, 예 16384) |
+| `options.num_predict` | `maxTokens` (1000) |
+| `options.temperature` / `top_p` / `top_k` / `repeat_penalty` | 프로필 값(`top_p`, `top_k`, `repeat_penalty`)은 `LlmChatRequest` 옵션에서 camelCase(`topP`, `topK`, `repeatPenalty`)이고 Ollama에는 snake_case 필드로 보낸다. 정의되지 않은 값은 생략 |
+| `options.seed`, `format` | 요청에 있을 때만 (JSON Schema는 `format`) |
+
+**응답 (NDJSON, 줄마다 zod 검증, 비엄격 객체라 미래 필드를 허용)**:
+
+- 진행 줄: `{ model, created_at, message: { role, content }, done: false }`. `think: false`에서는 `thinking` 필드가 없다 (로컬 Ollama 0.40.18에서 관찰). `thinking`이 오면 **버리고** 유휴 타이머도 갱신하지 않는다. `message.content !== ''`이면 토큰 청크가 된다.
+- 마지막 줄: `{ ..., message: { content: '' }, done: true, done_reason, total_duration, load_duration, prompt_eval_count, prompt_eval_cached_count, prompt_eval_duration, eval_count, eval_duration }` (duration은 나노초). 관찰: `num_predict`에 닿으면 `done_reason`은 `length`.
+- `finishReason`: `done_reason === 'length'`이면 `length`, 그 외는 `stop`.
+- 사용량: `promptTokens = prompt_eval_count ?? null`, `promptCachedTokens = prompt_eval_cached_count ?? null`, `completionTokens = eval_count ?? 0`, `promptEvalMs`/`evalMs`/`totalMs` = `round(ns / 1e6)` 또는 `null`. `messages.prompt_tokens`에는 `prompt_eval_count`를 **그대로** 저장하고 캐시 수는 로그에만 남는다. **`prompt_eval_count`가 캐시된 토큰을 포함하는지는 미검증**이다 (한 번만 호출해 확인하지 못함, I6b QA가 연속 전송 두 번의 값을 숫자로만 기록).
+- 파서 규칙: `TextDecoder({stream:true})`로 `\n` 분할(CR 제거, 빈 줄 건너뜀), 줄 하나가 1 MiB(문자)를 넘으면 `invalid_response`, 종료 줄 뒤에는 리더를 취소한다.
+
+**오류 분류** (`LlmChatError.failure`, 메시지는 고정된 일반 문구이며 Ollama 오류 본문·URL은 복사하지 않는다):
+
+| 상황 | `failure.kind` | 러너가 매핑하는 `errorCode` |
+|---|---|---|
+| fetch 거부(연결 실패) 또는 본문 읽기 실패, 신호가 중단되지 않았을 때 | `connection` | `ollama_unavailable` |
+| HTTP **404** (본문은 읽지 않고 상태 코드로만 판단. 모델 태그를 함께 담음) | `model_not_installed` | `model_not_installed` |
+| 그 외 비 2xx | `http_status` (상태만) | `internal` |
+| 본문 없음, JSON 파싱·스키마 실패, 너무 긴 줄, `done:true` 없이 종료 | `invalid_response` | `internal` |
+| `{"error": "..."}` 줄 (본문 복사 안 함) | `stream_error` | `internal` |
+| 신호 중단 | 어댑터가 `signal.reason`을 다시 던진다 | 이유가 `GenerationTimeoutError`면 `timeout`, `GenerationShutdownError`면 `interrupted` |
+| 그 외 예외 (DB 오류 포함) | - | `internal` |
+
+타임아웃: 러너가 시작 타이머(`GENERATION_START_TIMEOUT_MS`, 첫 토큰 또는 `done`까지)와 유휴 타이머(`GENERATION_IDLE_TIMEOUT_MS`, 청크마다 재설정)로 `AbortController`를 중단한다. 최댓값 300000은 undici의 `headersTimeout`/`bodyTimeout` 300초 때문이다. M1 프로필은 `think:false` 또는 `think` 미지정이라 사고 단계가 유휴 타이머를 늘리지 못하는 문제는 해당 없다 (thinking 모델 지원은 후속).
+
+**설치된 모델 목록**: `listInstalledModels`는 `/api/tags` 결과를 `{ name, sizeBytes, digest, modifiedAt }`로 바꾼다. 오류는 중단 → `aborted`, 타임아웃·연결·HTTP 상태 → `unavailable`, 잘못된 응답 → `invalid_response`.
+
+**컨텍스트 → 요청 매핑** (`apps/api/src/chat/llm-request.ts`의 `toLlmChatRequest`): `{ profileId, model, messages: context.messages, numCtx: context.numCtx, options: { think(있을 때), temperature, topP, topK, repeatPenalty, maxTokens: context.maxTokens } }`. 종단 간 테스트가 `FakeLlmProvider.chatCalls`로 `messages`가 `buildChatContext` 출력과 같음(기록 = 활성 경로에서 새 사용자 메시지·생성 중 리프 제외, 마지막 = 새 메시지)을 확인한다.
+
+**알려진 한계**: 리터럴 특수 토큰은 재작성하지 않는다 ([ADR-037](../DECISIONS.md), M5 hard gate). 기록·① 추정은 여전히 휴리스틱 보정 120%이며 `prompt_eval_count` 대비 비율(`estimateRatio`)이 생성마다 로그에 남아 여유가 충분한지 확인할 수 있다.

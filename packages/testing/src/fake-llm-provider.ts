@@ -21,6 +21,11 @@ export interface FakeLlmScript {
   readonly tokenDelayMs?: number;
   // 지정하면 afterTokens개의 토큰을 내보낸 뒤 이 오류로 reject된다.
   readonly failure?: { readonly error: Error; readonly afterTokens: number };
+  // 지정하면 첫 토큰(또는 done)을 내보내기 전에 이 Promise가 resolve될 때까지 멈춘다.
+  // 멈춘 동안에도 abort에 즉시 반응한다 (생성 중 상태를 결정적으로 유지하는 테스트용).
+  readonly gate?: Promise<void>;
+  // 지정하면 afterTokens개의 토큰을 내보낸 뒤 release가 resolve될 때까지 멈춘다 (abort에는 즉시 반응).
+  readonly holdAfterTokens?: { readonly afterTokens: number; readonly release: Promise<void> };
 }
 
 export interface FakeLlmProviderOptions {
@@ -41,6 +46,7 @@ const DEFAULT_SCRIPT: FakeLlmScript = { tokens: ['안녕', '하세요'] };
 function buildDefaultUsage(tokenCount: number): LlmUsage {
   return {
     promptTokens: 0,
+    promptCachedTokens: null,
     completionTokens: tokenCount,
     promptEvalMs: null,
     evalMs: null,
@@ -68,6 +74,30 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
       resolve();
     }, ms);
     signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// promise가 resolve될 때까지 기다리되 abort되면 즉시 reject한다
+function waitUnlessAborted(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(toAbortError(signal));
+      return;
+    }
+    const onAbort = (): void => {
+      reject(toAbortError(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error instanceof Error ? error : new Error('gate rejected'));
+      },
+    );
   });
 }
 
@@ -113,7 +143,13 @@ export class FakeLlmProvider implements LlmProvider {
   private async *stream(script: FakeLlmScript, signal: AbortSignal): AsyncGenerator<LlmChatChunk, void, undefined> {
     const delayMs = script.tokenDelayMs ?? 0;
     let emitted = 0;
+    if (script.gate !== undefined) {
+      await waitUnlessAborted(script.gate, signal);
+    }
     for (const text of script.tokens) {
+      if (emitted === script.holdAfterTokens?.afterTokens) {
+        await waitUnlessAborted(script.holdAfterTokens.release, signal);
+      }
       if (signal.aborted) {
         throw toAbortError(signal);
       }
@@ -125,6 +161,9 @@ export class FakeLlmProvider implements LlmProvider {
       }
       yield { type: 'token', text };
       emitted += 1;
+    }
+    if (emitted === script.holdAfterTokens?.afterTokens) {
+      await waitUnlessAborted(script.holdAfterTokens.release, signal);
     }
     if (signal.aborted) {
       throw toAbortError(signal);

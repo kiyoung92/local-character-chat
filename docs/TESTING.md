@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-30
 
-> M1 I5(컨텍스트 빌더) 기준 실제 구성이다. vitest 결과: **105 파일 / 2983 테스트 통과** (I5 수정 1회 후 최종 `make test`, 2026-11-30, 건너뜀 없음). 이전 기준: I5 1회차 104 / 2965, I4 3회차 100 / 2836, I4 1회차 100 / 2825, 2회차 100 / 2833, I3 3회차 88 / 2339, I3 2회차 88 / 2337, I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3·I4·I5 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3·I4에서 실행했고(I5는 UI가 없어 QA 불필요)(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`, `M1 대화·모델 선택`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
+> M1 I6a(채팅 스트리밍 백엔드·계약) 기준 실제 구성이다. vitest 결과: **123 파일 / 3494 테스트 통과** (I6a 최종 `make test`, 2026-11-30, 건너뜀 없음, 286 s). 이전 기준: I6a 1회차 122 / 3458, I5 최종 105 / 2983, I5 1회차 104 / 2965, I4 3회차 100 / 2836, I4 1회차 100 / 2825, 2회차 100 / 2833, I3 3회차 88 / 2339, I3 2회차 88 / 2337, I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3·I4·I5·I6a 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3·I4에서 실행했고(I5와 I6a는 UI가 없어 QA 불필요, I6b에서 실행)(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`, `M1 대화·모델 선택`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
 
 ## 테스트 종류와 도구
 
@@ -131,6 +131,38 @@ I5에서 새로 생긴 테스트 파일 5개이다 (100개 → 105개). 1회차 
 
 타이밍 단언은 느린 환경에서 흔들릴 수 있도록 경계를 넉넉히 잡았다 (3000 ms, 5000 ms). 측정값(약 10~134 ms, 62 ms)은 [LLM·모델](design/LLM_AND_MODELS.md#구현-현황-m1-i5-as-built)과 [데이터 모델](DATA_MODEL.md#채팅-컨텍스트-읽기-m1-i5)에 있다. 토크나이저 일치 통합 테스트(`tokenizer-parity`, `context-builder-tokenizer`)는 캐시가 없으면 건너뛴다.
 
+### M1 I6a에서 추가된 테스트 (2026-11-30)
+
+I6a에서 신규 파일 18개가 늘었다 (105 → 123 파일, 2983 → 3494 테스트). 1회차 122 / 3458, 리뷰 반영(수정 1회) 후 123 / 3493 (+1 파일, +35 테스트), 2회차 LOW 수정 후 최종 123 / 3494 (+1 테스트). 건너뜀 없음.
+
+**신규 테스트 파일**
+
+| 위치 | 내용 |
+|---|---|
+| `packages/shared/test/chat.test.ts` | 상수, `IdempotencyKeySchema`(7/8/128/129자, 문자 집합, 합쳐진 중복 헤더), 요청·응답 스키마, `generationErrorMessage`, SSE 이벤트 스키마 |
+| `packages/adapters/test/ollama-chat.test.ts`, `ollama-chat-stream.test.ts`, `ollama-llm-provider.test.ts`, `llm-chat-error.test.ts` | 요청 본문 빌더, NDJSON 분할(청크·UTF-8 경계), 404/5xx/연결/중단/타임아웃/스트림 중 오류/잘못된 줄/1 MiB 초과 줄/`done` 없음, 사용량 매핑, `listInstalledModels` 오류 매핑 |
+| `packages/db/test/integration/chat-repository.int.test.ts` | 전송 트랜잭션: 한 트랜잭션 쓰기, 실패 주입 시 세 테이블에 행 없음(풀 프록시), 멱등 재응답·키 재사용, 20개 동시, 같은 키·다른 세션 경쟁, 리프·모델 재검증, 보이지 않는 대화, 죽은 `streaming` 리프 정리, 부팅 스윕과 `messages_streaming_idx` 사용, 잠금 순서·40P01 반복 |
+| `packages/db/test/integration/migrations-upgrade.int.test.ts` | **기존 데이터에 `0004` 적용**: 저널을 잘라 만든 마이그레이션 폴더 사본으로 0003까지 적용 → `complete`/`failed`/`streaming` 행 삽입 → `0004` 적용 → 행 불변, `error_code` 전부 NULL, CHECK 6개(`messages` 4개 + `idempotency_keys` 2개) `convalidated = true`, 부팅 스윕 UPDATE가 `streaming` 행만 건드림, 새 `finish_reason` 제약이 잘못된 값 거부 |
+| `apps/api/test/in-memory-generation-buffer.test.ts`, `generation-registry.test.ts`, `generation-runner.test.ts`, `generation-streams.test.ts`, `sse.test.ts`, `generation-log.test.ts`, `llm-request.test.ts` | 버퍼(재생·구독자 상한·퇴거, fake timers), 레지스트리(`beginShutdown`, 종료 후 활성화된 러너 중단), 러너(성공 순서 `persisted` → `done`, 실패 경로, 시작·유휴 타임아웃 fake timers, 구독자와 무관한 실행, 종료·부팅, NUL 제거, `failGeneration` 재시도, 한 줄 로그), SSE 작성(실제 소켓의 베어 Fastify: 헤더, CORS 없음, 404 JSON, 11번째 구독자 429, HEAD, 종료 후 연결 닫힘, fake `setInterval` 하트비트, 종료 중 503), 프레임 포매터, 로그 화이트리스트(sentinel 부재), 요청 매핑 |
+| `apps/api/test/chat.http.test.ts` | HTTP 계약(가짜 저장소·가짜 LLM): `Idempotency-Key` 검증, 본문 검증, 세션 404, 멱등 재응답, 접근 제어(403/415/421), `GET /stream`(Last-Event-ID 무시, 두 구독자, 421을 `node:http` 실제 연결로), 종료 중 503, `CONTEXT_OVERFLOW`·`MODEL_NOT_AVAILABLE` |
+| `apps/api/test/integration/chat.int.test.ts` | 실제 DB + `FakeLlmProvider` 종단 간: 202와 쓰기, 롤백, 멱등 재응답·20개 동시 HTTP, 생성 중 새 전송(409), 리프·모델 재검증, 컨텍스트 계약(`chatCalls`가 같은 스냅샷의 `buildChatContext`와 deep-equal), SSE, 실패·제한 시간(실제 1초 env), 연결 종료가 생성을 중단하지 않음, 재시작·부팅 스윕, 로그에 숫자·ID·열거값만(요청 로그의 키 값 `[REDACTED]`), 종료 중 503, **읽지 않는 raw 소켓 SSE 클라이언트가 있어도 `app.close()`가 5초 안에 끝남**, NUL 토큰, 실패 저장 재시도 |
+| `apps/api/test/integration/chat-ollama-stub.int.test.ts` | 실제 어댑터 + `OllamaStub`: 기록된 Ollama 본문(`messages[]`만, `prompt`/`raw`/`template`/`system`/`keep_alive` 없음), 사용량 → DB, 실패 모드(연결 거부, 404 미설치 모델, 스트림 중 오류, 잘못된 줄, `done` 없음, 응답 없음 → 타임아웃, 정지 → 타임아웃과 부분 저장, 복구), NUL 토큰 |
+| `apps/api/test/integration/chat-context-timing.int.test.ts` | **AC21 측정** (아래 시간 측정 참고): 활성 경로 2,000·10,000개, 휴리스틱·실제 Qwen3 토크나이저(캐시가 있을 때) 각각 25회 측정 |
+
+**기존 파일 변경 (의도된 계약 변경)**: `shared/test/sessions.test.ts`(`?before`/`?limit` 허용으로 의미 교체, `nextBefore`·`finishReason`·`errorCode`), `settings.test.ts`(에러 코드 7개 추가), `adapters/test/env.test.ts`(환경 변수 3개 기본값·범위, 상한 300000과 300001 거부), `testing/test/infra-config.test.ts`(`.env.example` 값·범위가 `env.ts`와 일치, 이름이 자격 증명처럼 보이지 않음. 자격 증명 휴리스틱은 완화하지 않았다), `db/test/migration-files.test.ts`(저널 5개, `0004` 스냅샷·expand 전용 SQL, CHECK 값 목록 = `GENERATION_ERROR_CODES`/`FINISH_REASONS`), `migrations.int`(27개 테이블, CHECK `convalidated`), `cli.int`, `constraints.int`(`0004` 제약), `session-repository.int`(`listActivePath`가 페이지를 반환하도록, 새 `listActivePath 페이지` 블록, `nullif` 미리보기, 10,000개 사슬 페이지 순회), `apps/api/test/sessions.http.test.ts`, `integration/sessions.int.test.ts`, `http-errors.test.ts`(503 → `SERVICE_UNAVAILABLE`), `core/test/ports.test-d.ts`(포트 18개 유지).
+
+**새 테스트 도구**
+
+- **`OllamaStub` `/api/chat` 모드** (`packages/testing/src/ollama-stub.ts`): `chat-ok`(줄 지연, 마지막 줄에 `done_reason`/`prompt_eval_count`/`prompt_eval_cached_count`/`eval_count`와 ns 단위 duration, `ok` 모드도 chat을 제공), `chat-missing-model`(404 + JSON 본문, 어댑터는 본문을 읽지 않는다), `chat-error-midstream`(`{"error":...}` 줄), `chat-invalid-line`, `chat-no-done`, `chat-hang`(응답 없음), `chat-stall`(일부 토큰 후 정지), `setChatOptions`, 요청 본문 기록 `chatBodies`.
+- **`FakeLlmProvider`** (`packages/testing/src/fake-llm-provider.ts`): 기본 사용량에 `promptCachedTokens: null`, 스크립트 옵션 `gate`(첫 토큰 전에 보류, abort 인식)와 `holdAfterTokens`. 분류된 실패는 `new LlmChatError({ kind: 'connection' })`처럼 던지고 일반 `Error`는 `internal`로 분류된다.
+- **풀 프록시 주입** (`packages/db/test/integration/support.ts`의 `interceptPoolQueries`, `apps/api/test/chat-support.ts`의 `interceptTransactions`): 쿼리를 가로채 실패를 주입하거나(두 번째 `INSERT INTO "messages"` 실패 → 세 테이블 행 없음) 다른 연결로 `active_leaf_id`를 바꾼다 (AC8 재검증).
+- **`openSse` 헬퍼** (`apps/api/test/chat-support.ts`): 실제 `listen` 포트에 `node:http`로 연결해 SSE 프레임을 파싱한다. Node `fetch`는 `Host`를 덮어쓰지 못하므로 421 케이스에도 `node:http`를 쓴다. `API_PORT`를 그 포트로 설정해 Host 허용 목록을 통과시킨다. 같은 파일에 `createChatApp`, 가짜 저장소·LLM, 로그 캡처가 있고 `chat-int-support.ts`는 통합 드라이버다.
+- **타이머**: 시작·유휴·하트비트·버퍼 퇴거는 fake timers로, 종단 간은 env 최솟값(1000 ms)으로 검증한다. 시작 타이머는 러너 시작 시 켜지고 유휴 타이머는 청크마다 다시 켜진다.
+
+**시간 측정 (AC21, 활성 경로 읽기 + 빌드의 p95, 3회 워밍업 뒤 25회)**: [기능 기록](features/2026-11-30-m1-chat-streaming-api.md#ac21-측정)에 표가 있다. 가장 큰 p95는 69 ms(실제 토크나이저, 10,000개)로 200 ms 임계값보다 작다. 테스트는 5초 상한만 단언하고 수치는 `console.info`(`AC21 [...]`)로 출력하며 200 ms를 넘으면 경고만 한다. 페이지네이션 10,000개 사슬 테스트는 각 쪽 3000 ms 미만을 단언한다.
+
+**알려진 공백**: 느린 SSE 독자의 실제 소켓 배압(`writeWithBackpressure`는 가짜 writable로만 검증), 퇴거 뒤 404와 다른 소유자 격리의 종단 간(버퍼 수준만, 60초 대기가 필요), DB가 죽은 상태의 전체 앱 부팅 스윕(러너 수준만), 다중 인스턴스(단일 인스턴스 가정), 웹 AC22~AC36(I6b).
+
 ### 정적 인프라 테스트 (M0 보강)
 
 `packages/testing/test/infra-config.test.ts`는 설정 파일을 직접 읽어 보안 불변식을 지킨다: `server.allowedHosts: true` 금지(DNS rebinding 방어), Vite 프록시 `changeOrigin: false`, kafka-ui의 `tools` 프로필·`restart: "no"`, `.gitignore`의 `/data/`와 비밀·초안 경로(`git check-ignore` 케이스), `.github/` 템플릿 구조·기본 브랜치 선언·상대 링크 금지, `.github/`·`SECURITY.md`·`CLAUDE.md`의 개인 정보 스캔, Makefile(`make -n`)의 `PROMPT` 처리. `packages/db/test/migration-files.test.ts`는 `0000`~`0002` 순서·저널·스냅샷과 `characters_current_version_id_idx` 유지 등을 검사한다. 스키마와 마이그레이션 일치는 `make db-drift`로 별도 확인한다.
@@ -140,7 +172,7 @@ I5에서 새로 생긴 테스트 파일 5개이다 (100개 → 105개). 1회차 
 - M0 (완료): typecheck·lint·test 통과, `/health` 정상, 브라우저 QA 통과
 - M0 보강 (완료): 위 + `make db-drift` 통과, 코드/보안/DB 리뷰 차단 항목 없음
 - 후속: `client.int.test.ts`의 ALTER ROLE을 `IN DATABASE lcc_test`로 한정 (LOW)
-- M1: **클라이언트 연결 종료 시 AbortController로 Ollama 스트림까지 끊기는지** 통합 테스트 (필수), 취소·재개
+- M1: **클라이언트 연결 종료 시 AbortController로 Ollama 스트림까지 끊기는지** 통합 테스트 (필수, **I7로 이월**: I6a는 반대 동작인 "연결이 끊겨도 생성이 완료·저장됨"을 `chat.int`에서 검증한다. [ADR-023](DECISIONS.md)은 "구독자 0 + 유예 시간 → 중단 + `cancelled` 부분 저장"으로 구체화되어 I7에서 구현된다), 취소·재개
 - M2: 분기 경로 단위 테스트
 - M3: 중복 이벤트·장애 주입 테스트
 - M4: eval 기억 회상 기준선
@@ -224,7 +256,7 @@ I3 QA에서 브라우저로 확인하지 못한 항목: 삭제 대화상자의 "
 
 ### 후보 (M1 이후)
 
-스트리밍 채팅 → 취소/재개 → 재생성/분기 전환 → 아바타 생성.
+스트리밍 채팅(I6b, 실제 Ollama로 중간 상태 2개 이상 관찰, 개발 서버 프록시 경유, `prompt_eval_count`·`prompt_eval_cached_count`는 숫자만 기록) → 취소/재개 → 재생성/분기 전환 → 아바타 생성.
 
 ## 테스트 계정
 

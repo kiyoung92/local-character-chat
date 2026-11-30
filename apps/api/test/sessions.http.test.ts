@@ -19,8 +19,8 @@ import {
   err,
   ok,
 } from '@lcc/shared';
-import type { SessionId } from '@lcc/shared';
-import type { SessionMessageRecord, SessionRecord, SessionRepository, SessionSummaryRecord } from '@lcc/db';
+import type { MessageId, Result, SessionId } from '@lcc/shared';
+import type { SessionMessagePage, SessionMessageRecord, SessionRecord, SessionRepository, SessionSummaryRecord } from '@lcc/db';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { API_GLOBAL_PREFIX, createApiFastifyAdapter } from '../src/app.factory.js';
@@ -86,10 +86,16 @@ function messageRecord(overrides: Partial<SessionMessageRecord> = {}): SessionMe
     content: '{{char}}: 안녕, {{user}}',
     status: 'complete',
     modelProfileId: null,
+    finishReason: null,
+    errorCode: null,
     createdAt: CREATED_AT,
     editedAt: null,
     ...overrides,
   };
+}
+
+function page(items: readonly SessionMessageRecord[], nextBefore: MessageId | null = null): Result<SessionMessagePage, never> {
+  return ok({ items, nextBefore });
 }
 
 interface FakeRepository extends SessionRepository {
@@ -109,8 +115,8 @@ function fakeRepository(overrides: Partial<SessionRepository> = {}): FakeReposit
     get: vi.fn<SessionRepository['get']>(overrides.get ?? (() => Promise.resolve(ok(record())))),
     update: vi.fn<SessionRepository['update']>(overrides.update ?? (() => Promise.resolve(ok(record())))),
     remove: vi.fn<SessionRepository['remove']>(overrides.remove ?? (() => Promise.resolve(ok(undefined)))),
-    listActivePath: vi.fn<SessionRepository['listActivePath']>(overrides.listActivePath ?? (() => Promise.resolve(ok([])))),
-    // I5의 읽기 경로는 아직 어떤 HTTP 엔드포인트에서도 호출하지 않는다 (기본값은 not_found)
+    listActivePath: vi.fn<SessionRepository['listActivePath']>(overrides.listActivePath ?? (() => Promise.resolve(page([])))),
+    // I5의 읽기 경로는 GET /messages가 쓰지 않는다 (전송 서비스만 쓴다). 기본값은 not_found
     getChatContextSource: vi.fn<SessionRepository['getChatContextSource']>(
       overrides.getChatContextSource ?? (() => Promise.resolve(err({ kind: 'not_found' }))),
     ),
@@ -692,17 +698,20 @@ describe('DELETE /api/sessions/:id (AC17)', () => {
   });
 });
 
-describe('GET /api/sessions/:id/messages (AC21)', () => {
-  it('활성 경로를 DTO로 바꿔 돌려준다 (원문 그대로, Date는 ISO 문자열)', async () => {
+describe('GET /api/sessions/:id/messages (AC21, I6 AC18)', () => {
+  it('활성 경로의 한 페이지를 DTO로 바꿔 돌려준다 (원문 그대로, Date는 ISO 문자열, finishReason/errorCode, nextBefore)', async () => {
     const root = messageRecord();
     const reply = messageRecord({ parentId: root.id, role: 'user', content: '<b>안녕</b>', editedAt: LAST_ACTIVE_AT, modelProfileId: ModelProfileIdSchema.parse('qwen3-8b') });
-    const repository = fakeRepository({ listActivePath: () => Promise.resolve(ok([root, reply])) });
+    const answer = messageRecord({ parentId: reply.id, status: 'complete', finishReason: 'length', content: '응답' });
+    const failed = messageRecord({ parentId: answer.id, status: 'failed', errorCode: 'timeout', content: '부분' });
+    const repository = fakeRepository({ listActivePath: () => Promise.resolve(page([root, reply, answer, failed], root.id)) });
     const app = await createTestApp(repository);
 
     const response = await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/messages`, headers: GET_HEADERS });
 
     expect(response.statusCode).toBe(200);
     const body = SessionMessageListResponseSchema.parse(JSON.parse(response.body));
+    expect(body.nextBefore).toBe(root.id);
     expect(body.items).toEqual([
       {
         id: root.id,
@@ -711,6 +720,8 @@ describe('GET /api/sessions/:id/messages (AC21)', () => {
         content: '{{char}}: 안녕, {{user}}',
         status: 'complete',
         modelProfileId: null,
+        finishReason: null,
+        errorCode: null,
         createdAt: '2026-01-02T03:04:05.678Z',
         editedAt: null,
       },
@@ -721,25 +732,78 @@ describe('GET /api/sessions/:id/messages (AC21)', () => {
         content: '<b>안녕</b>',
         status: 'complete',
         modelProfileId: 'qwen3-8b',
+        finishReason: null,
+        errorCode: null,
         createdAt: '2026-01-02T03:04:05.678Z',
         editedAt: '2026-01-03T04:05:06.789Z',
       },
+      expect.objectContaining({ id: answer.id, finishReason: 'length', errorCode: null }),
+      expect.objectContaining({ id: failed.id, status: 'failed', finishReason: null, errorCode: 'timeout', content: '부분' }),
     ]);
-    expect(repository.listActivePath).toHaveBeenCalledWith(LOCAL_USER_ID, sessionId);
+    // 응답 본문에 nextBefore와 두 필드가 항상 실린다 (기본값 보정이 아니라 서버가 보낸다)
+    const raw: unknown = JSON.parse(response.body);
+    expect(raw).toHaveProperty('nextBefore', root.id);
+    expect(raw).toHaveProperty('items.0.finishReason', null);
+    expect(raw).toHaveProperty('items.0.errorCode', null);
     // 컨텍스트 빌더용 읽기 경로는 이 엔드포인트가 쓰지 않는다
     expect(repository.getChatContextSource).not.toHaveBeenCalled();
   });
 
-  it('메시지가 없으면 200 { items: [] }이다', async () => {
+  it('쿼리가 없으면 저장소에 limit 50(기본), before 없음으로 호출한다', async () => {
+    const repository = fakeRepository();
+    const app = await createTestApp(repository);
+
+    await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/messages`, headers: GET_HEADERS });
+
+    expect(repository.listActivePath).toHaveBeenCalledWith(LOCAL_USER_ID, sessionId, { before: undefined, limit: 50 });
+  });
+
+  it('?limit=와 ?before=를 숫자와 ID로 저장소에 넘긴다', async () => {
+    const repository = fakeRepository();
+    const app = await createTestApp(repository);
+    const before = newMessageId();
+
+    const response = await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/messages?before=${before}&limit=7`, headers: GET_HEADERS });
+
+    expect(response.statusCode).toBe(200);
+    expect(repository.listActivePath).toHaveBeenCalledWith(LOCAL_USER_ID, sessionId, { before, limit: 7 });
+  });
+
+  it.each([
+    ['limit=1', 1],
+    ['limit=200', 200],
+  ])('경계값 ?%s는 통과한다', async (query, expected) => {
+    const repository = fakeRepository();
+    const app = await createTestApp(repository);
+
+    const response = await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/messages?${query}`, headers: GET_HEADERS });
+
+    expect(response.statusCode).toBe(200);
+    expect(repository.listActivePath).toHaveBeenCalledWith(LOCAL_USER_ID, sessionId, { before: undefined, limit: expected });
+  });
+
+  it('메시지가 없으면 200 { items: [], nextBefore: null }이다', async () => {
     const app = await createTestApp(fakeRepository());
 
     const response = await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/messages`, headers: GET_HEADERS });
 
     expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body)).toEqual({ items: [] });
+    expect(JSON.parse(response.body)).toEqual({ items: [], nextBefore: null });
   });
 
-  it.each(['before=2026-01-01', `before=${randomUUID()}`, 'limit=5', 'after=x'])('예약된 쿼리 ?%s는 400이고 details 경로가 빈 문자열이며 저장소를 호출하지 않는다', async (query) => {
+  it.each([
+    ['before=2026-01-01', 'before'],
+    ['before=', 'before'],
+    ['before=not-a-uuid', 'before'],
+    ['limit=0', 'limit'],
+    ['limit=201', 'limit'],
+    ['limit=1e1', 'limit'],
+    ['limit=%205', 'limit'],
+    ['limit=abc', 'limit'],
+    ['limit=1&limit=2', 'limit'],
+    ['after=x', ''],
+    ['cursor=x', ''],
+  ])('잘못된 쿼리 ?%s는 400 VALIDATION_FAILED(path %j)이고 저장소를 호출하지 않는다', async (query, path) => {
     const repository = fakeRepository();
     const app = await createTestApp(repository);
 
@@ -747,8 +811,19 @@ describe('GET /api/sessions/:id/messages (AC21)', () => {
 
     expect(response.statusCode).toBe(400);
     expect(errorBody(response.body).code).toBe(API_ERROR_CODES.VALIDATION_FAILED);
-    expect(errorBody(response.body).details?.map((detail) => detail.path)).toEqual(['']);
+    expect(errorBody(response.body).details?.map((detail) => detail.path)).toContain(path);
     expectUntouched(repository);
+  });
+
+  it('활성 경로 밖의 before는 400 VALIDATION_FAILED이고 details 경로는 before, 한국어 메시지다', async () => {
+    const app = await createTestApp(fakeRepository({ listActivePath: () => Promise.resolve(err({ kind: 'before_not_on_path' })) }));
+
+    const response = await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/messages?before=${newMessageId()}`, headers: GET_HEADERS });
+
+    expect(response.statusCode).toBe(400);
+    const error = errorBody(response.body);
+    expect(error.code).toBe(API_ERROR_CODES.VALIDATION_FAILED);
+    expect(error.details).toEqual([{ path: 'before', message: '이 대화의 메시지 목록에 없는 메시지입니다.' }]);
   });
 
   it('없거나 삭제된 대화는 404 "Session not found"다', async () => {
@@ -769,6 +844,15 @@ describe('GET /api/sessions/:id/messages (AC21)', () => {
     expect(response.statusCode).toBe(400);
     expect(errorBody(response.body).details?.map((detail) => detail.path)).toEqual(['']);
     expectUntouched(repository);
+  });
+
+  it('저장소 예외는 500 INTERNAL이고 내부 메시지를 싣지 않는다', async () => {
+    const app = await createTestApp(fakeRepository({ listActivePath: () => Promise.reject(new Error(SECRET_MARKER)) }));
+
+    const response = await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/messages`, headers: GET_HEADERS });
+
+    expect(response.statusCode).toBe(500);
+    expect(response.body).not.toContain(SECRET_MARKER);
   });
 });
 

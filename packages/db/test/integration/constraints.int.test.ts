@@ -941,3 +941,180 @@ describe('그 밖의 제약', () => {
     expect(await sqlState(() => pool().query("INSERT INTO app_settings (key) VALUES ('other')"))).toBe(PG_CODE.notNullViolation);
   });
 });
+
+describe('0004 chat streaming 제약 (AC19)', () => {
+  const HASH = sha256Like('a');
+
+  function insertKey(
+    userId: string,
+    sessionId: string,
+    overrides: { readonly key?: string; readonly hash?: string } = {},
+  ): () => Promise<unknown> {
+    return () =>
+      pool().query(
+        'INSERT INTO idempotency_keys (owner_id, key, session_id, request_hash, user_message_id, assistant_message_id) VALUES ($1, $2, $3, $4, $5, $6)',
+        [userId, overrides.key ?? 'example-key-0001', sessionId, overrides.hash ?? HASH, randomUUID(), randomUUID()],
+      );
+  }
+
+  it('messages.error_code는 5개 코드만 허용한다 (CHECK 23514)', async () => {
+    const { sessionId } = await insertSessionFixture(pool());
+    const failed = await insertMessage(pool(), sessionId, { status: 'failed' });
+
+    for (const code of ['ollama_unavailable', 'model_not_installed', 'timeout', 'interrupted', 'internal']) {
+      expect(await sqlState(() => pool().query('UPDATE messages SET error_code = $1 WHERE id = $2', [code, failed])), code).toBeUndefined();
+    }
+    const failure = await pgFailure(() => pool().query("UPDATE messages SET error_code = 'cancelled' WHERE id = $1", [failed]));
+    expect(failure).toMatchObject({ code: PG_CODE.checkViolation, constraint: 'messages_error_code_check' });
+  });
+
+  it('error_code는 status가 failed일 때만 가질 수 있다 (messages_error_code_status_check)', async () => {
+    const { sessionId } = await insertSessionFixture(pool());
+    for (const status of ['complete', 'streaming', 'cancelled', 'blocked']) {
+      const id = await insertMessage(pool(), sessionId, { status });
+      const failure = await pgFailure(() => pool().query("UPDATE messages SET error_code = 'internal' WHERE id = $1", [id]));
+      expect(failure, status).toMatchObject({ code: PG_CODE.checkViolation, constraint: 'messages_error_code_status_check' });
+    }
+    // error_code가 NULL이면 어떤 상태든 허용, failed에서 코드가 없는 행도 허용
+    const failedWithoutCode = await insertMessage(pool(), sessionId, { status: 'failed' });
+    expect(await countRows(pool(), 'messages', `id = '${failedWithoutCode}' AND error_code IS NULL`)).toBe(1);
+  });
+
+  it('messages.finish_reason은 stop/length만 허용한다 (CHECK 23514, messages_finish_reason_check)', async () => {
+    const { sessionId } = await insertSessionFixture(pool());
+    const done = await insertMessage(pool(), sessionId, { status: 'complete' });
+
+    for (const reason of ['stop', 'length']) {
+      expect(await sqlState(() => pool().query('UPDATE messages SET finish_reason = $1 WHERE id = $2', [reason, done])), reason).toBeUndefined();
+    }
+    for (const bad of ['cancelled', 'STOP', '', 'tool_calls']) {
+      const failure = await pgFailure(() => pool().query('UPDATE messages SET finish_reason = $1 WHERE id = $2', [bad, done]));
+      expect(failure, bad).toMatchObject({ code: PG_CODE.checkViolation, constraint: 'messages_finish_reason_check' });
+    }
+  });
+
+  it('finish_reason은 status가 complete일 때만 가질 수 있다 (messages_finish_reason_status_check)', async () => {
+    const { sessionId } = await insertSessionFixture(pool());
+    for (const status of ['streaming', 'failed', 'cancelled', 'blocked']) {
+      const id = await insertMessage(pool(), sessionId, { status });
+      const failure = await pgFailure(() => pool().query("UPDATE messages SET finish_reason = 'stop' WHERE id = $1", [id]));
+      expect(failure, status).toMatchObject({ code: PG_CODE.checkViolation, constraint: 'messages_finish_reason_status_check' });
+    }
+    // NULL이면 어떤 상태든 허용, complete + finish_reason NULL(사용자 메시지, 첫 인사)도 허용
+    const user = await insertMessage(pool(), sessionId, { status: 'complete', role: 'user' });
+    expect(await countRows(pool(), 'messages', `id = '${user}' AND finish_reason IS NULL`)).toBe(1);
+  });
+
+  it('streaming → complete 전이와 finish_reason을 한 문장으로 쓰면 통과한다 (러너의 완료 UPDATE 형태)', async () => {
+    const { sessionId } = await insertSessionFixture(pool());
+    const streaming = await insertMessage(pool(), sessionId, { status: 'streaming', role: 'assistant' });
+
+    await pool().query("UPDATE messages SET status = 'complete', content = '응답', finish_reason = 'length' WHERE id = $1", [streaming]);
+
+    expect(await countRows(pool(), 'messages', `id = '${streaming}' AND status = 'complete' AND finish_reason = 'length'`)).toBe(1);
+  });
+
+  it('상태를 streaming → failed로 바꾸며 error_code를 함께 넣는 UPDATE는 통과한다', async () => {
+    const { sessionId } = await insertSessionFixture(pool());
+    const streaming = await insertMessage(pool(), sessionId, { status: 'streaming', role: 'assistant' });
+
+    await pool().query("UPDATE messages SET status = 'failed', error_code = 'interrupted' WHERE id = $1", [streaming]);
+
+    expect(await countRows(pool(), 'messages', `id = '${streaming}' AND status = 'failed' AND error_code = 'interrupted'`)).toBe(1);
+  });
+
+  it('idempotency_keys: 정상 행은 삽입되고 (owner_id, key) 중복은 23505다', async () => {
+    const { userId, sessionId } = await insertSessionFixture(pool());
+
+    expect(await sqlState(insertKey(userId, sessionId))).toBeUndefined();
+    const duplicate = await pgFailure(insertKey(userId, sessionId));
+
+    expect(duplicate).toMatchObject({ code: PG_CODE.uniqueViolation, constraint: 'idempotency_keys_pk' });
+    expect(await countRows(pool(), 'idempotency_keys')).toBe(1);
+  });
+
+  it('같은 키라도 소유자가 다르면 따로 저장된다', async () => {
+    const first = await insertSessionFixture(pool());
+    const second = await insertSessionFixture(pool());
+
+    expect(await sqlState(insertKey(first.userId, first.sessionId))).toBeUndefined();
+    expect(await sqlState(insertKey(second.userId, second.sessionId))).toBeUndefined();
+    expect(await countRows(pool(), 'idempotency_keys')).toBe(2);
+  });
+
+  it('키 길이는 8~128자다 (7자와 129자는 거부, 8자와 128자는 허용)', async () => {
+    const { userId, sessionId } = await insertSessionFixture(pool());
+
+    const short = await pgFailure(insertKey(userId, sessionId, { key: 'a'.repeat(7) }));
+    const long = await pgFailure(insertKey(userId, sessionId, { key: 'a'.repeat(129) }));
+
+    expect(short).toMatchObject({ code: PG_CODE.checkViolation, constraint: 'idempotency_keys_key_check' });
+    expect(long).toMatchObject({ code: PG_CODE.checkViolation, constraint: 'idempotency_keys_key_check' });
+    expect(await sqlState(insertKey(userId, sessionId, { key: 'b'.repeat(8) }))).toBeUndefined();
+    expect(await sqlState(insertKey(userId, sessionId, { key: 'c'.repeat(128) }))).toBeUndefined();
+  });
+
+  it('request_hash는 소문자 64자 hex만 허용한다', async () => {
+    const { userId, sessionId } = await insertSessionFixture(pool());
+
+    for (const hash of ['A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), `${'a'.repeat(63)}g`, '']) {
+      const failure = await pgFailure(insertKey(userId, sessionId, { hash }));
+      expect(failure, hash).toMatchObject({ code: PG_CODE.checkViolation, constraint: 'idempotency_keys_request_hash_check' });
+    }
+    expect(await countRows(pool(), 'idempotency_keys')).toBe(0);
+  });
+
+  it('존재하지 않는 소유자·세션은 FK 위반(23503)이다', async () => {
+    const { userId, sessionId } = await insertSessionFixture(pool());
+
+    expect(await sqlState(insertKey(randomUUID(), sessionId))).toBe(PG_CODE.foreignKeyViolation);
+    expect(await sqlState(insertKey(userId, randomUUID()))).toBe(PG_CODE.foreignKeyViolation);
+  });
+
+  it('메시지 ID는 FK가 아니므로 메시지가 없어도 저장되고, 메시지를 지워도 키는 남는다 (설계: 키 행을 먼저 삽입)', async () => {
+    const { userId, sessionId } = await insertSessionFixture(pool());
+    const message = await insertMessage(pool(), sessionId);
+    await pool().query(
+      'INSERT INTO idempotency_keys (owner_id, key, session_id, request_hash, user_message_id, assistant_message_id) VALUES ($1, $2, $3, $4, $5, $5)',
+      [userId, 'example-key-0002', sessionId, HASH, message],
+    );
+
+    await pool().query('DELETE FROM messages WHERE id = $1', [message]);
+
+    expect(await countRows(pool(), 'idempotency_keys')).toBe(1);
+  });
+
+  it('세션을 물리 삭제하면 그 세션의 키만 cascade로 지워진다', async () => {
+    const first = await insertSessionFixture(pool());
+    const second = await insertSessionFixture(pool());
+    await insertKey(first.userId, first.sessionId, { key: 'example-key-1001' })();
+    await insertKey(second.userId, second.sessionId, { key: 'example-key-2001' })();
+
+    await pool().query('DELETE FROM chat_sessions WHERE id = $1', [first.sessionId]);
+
+    expect(await countRows(pool(), 'idempotency_keys', `session_id = '${first.sessionId}'`)).toBe(0);
+    expect(await countRows(pool(), 'idempotency_keys', `session_id = '${second.sessionId}'`)).toBe(1);
+  });
+
+  it('사용자를 물리 삭제하면 그 사용자의 키가 모두 cascade로 지워진다', async () => {
+    const first = await insertSessionFixture(pool());
+    const second = await insertSessionFixture(pool());
+    await insertKey(first.userId, first.sessionId, { key: 'example-key-1001' })();
+    await insertKey(first.userId, first.sessionId, { key: 'example-key-1002' })();
+    await insertKey(second.userId, second.sessionId, { key: 'example-key-2001' })();
+
+    await pool().query('DELETE FROM users WHERE id = $1', [first.userId]);
+
+    expect(await countRows(pool(), 'idempotency_keys', `owner_id = '${first.userId}'`)).toBe(0);
+    expect(await countRows(pool(), 'idempotency_keys', `owner_id = '${second.userId}'`)).toBe(1);
+  });
+
+  it('캐릭터를 물리 삭제해 세션이 cascade되면 키도 함께 지워진다', async () => {
+    const { userId, characterId, sessionId } = await insertSessionFixture(pool());
+    await insertKey(userId, sessionId)();
+
+    await pool().query('DELETE FROM characters WHERE id = $1', [characterId]);
+
+    expect(await countRows(pool(), 'idempotency_keys')).toBe(0);
+  });
+});

@@ -41,7 +41,14 @@ describe('FakeLlmProvider', () => {
       {
         type: 'done',
         finishReason: 'stop',
-        usage: { promptTokens: 0, completionTokens: 3, promptEvalMs: null, evalMs: null, totalMs: null },
+        usage: {
+          promptTokens: 0,
+          promptCachedTokens: null,
+          completionTokens: 3,
+          promptEvalMs: null,
+          evalMs: null,
+          totalMs: null,
+        },
       },
     ]);
   });
@@ -175,6 +182,84 @@ describe('FakeLlmProvider', () => {
       { type: 'token', text: 'a' },
       { type: 'token', text: 'b' },
     ]);
+  });
+
+  it('gate가 열리기 전에는 첫 토큰을 내보내지 않고, 열리면 그대로 흘려보낸다', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const provider = new FakeLlmProvider({ defaultScript: { tokens: ['a', 'b'], gate } });
+    const received: LlmChatChunk[] = [];
+    const consuming = (async (): Promise<void> => {
+      for await (const chunk of provider.chat(buildRequest(), new AbortController().signal)) {
+        received.push(chunk);
+      }
+    })();
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    expect(received).toEqual([]);
+
+    open();
+    await consuming;
+
+    expect(received.map((chunk) => chunk.type)).toEqual(['token', 'token', 'done']);
+  });
+
+  it('gate에서 멈춘 동안에도 abort하면 즉시 reject된다', async () => {
+    const provider = new FakeLlmProvider({ defaultScript: { tokens: ['a'], gate: new Promise<void>(() => undefined) } });
+    const controller = new AbortController();
+    const pending = collect(provider.chat(buildRequest(), controller.signal));
+
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('holdAfterTokens는 지정한 개수의 토큰 뒤에서 release까지 멈춘다', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const provider = new FakeLlmProvider({
+      defaultScript: { tokens: ['a', 'b', 'c'], holdAfterTokens: { afterTokens: 2, release: held } },
+    });
+    const received: LlmChatChunk[] = [];
+    const consuming = (async (): Promise<void> => {
+      for await (const chunk of provider.chat(buildRequest(), new AbortController().signal)) {
+        received.push(chunk);
+      }
+    })();
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    expect(received).toEqual([
+      { type: 'token', text: 'a' },
+      { type: 'token', text: 'b' },
+    ]);
+
+    release();
+    await consuming;
+
+    expect(received.map((chunk) => chunk.type)).toEqual(['token', 'token', 'token', 'done']);
+  });
+
+  it('holdAfterTokens가 토큰 수와 같으면 done 직전에 멈추고 abort에 즉시 반응한다', async () => {
+    const provider = new FakeLlmProvider({
+      defaultScript: { tokens: ['a'], holdAfterTokens: { afterTokens: 1, release: new Promise<void>(() => undefined) } },
+    });
+    const controller = new AbortController();
+    const received: LlmChatChunk[] = [];
+    const consuming = (async (): Promise<void> => {
+      for await (const chunk of provider.chat(buildRequest(), controller.signal)) {
+        received.push(chunk);
+      }
+    })();
+
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    controller.abort();
+
+    await expect(consuming).rejects.toMatchObject({ name: 'AbortError' });
+    expect(received).toEqual([{ type: 'token', text: 'a' }]);
   });
 
   it('listInstalledModels는 설정한 모델 목록을 ok로 돌려주고 호출 횟수를 센다', async () => {

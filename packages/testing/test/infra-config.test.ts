@@ -336,6 +336,28 @@ describe('.env.example', () => {
     expect([...schema.matchAll(/TOKENIZER_CACHE_DIR: filePath\.default\(DEFAULT_TOKENIZER_CACHE_DIR\)/g)]).toHaveLength(2);
   });
 
+  it('채팅 생성 타임아웃·하트비트 3개는 활성 항목이고 값과 범위가 adapters 설정(env.ts)과 같다 (I6)', () => {
+    const schema = readRootFile('packages/adapters/src/config/env.ts');
+    const rows: readonly (readonly [string, string, string, string])[] = [
+      ['GENERATION_START_TIMEOUT_MS', '1000', '300_000', '120_000'],
+      ['GENERATION_IDLE_TIMEOUT_MS', '1000', '300_000', '60_000'],
+      ['SSE_HEARTBEAT_INTERVAL_MS', '1000', '60_000', '15_000'],
+    ];
+    for (const [name, min, max, defaultValue] of rows) {
+      expect(schema, name).toContain(`${name}: millisecondsInRange(${min}, ${max}).default(${defaultValue})`);
+      expect(env.get(name), name).toBe(defaultValue.replaceAll('_', ''));
+      // 범위가 .env.example 주석에 적혀 있다
+      const documented = readRootFile('.env.example');
+      expect(documented, name).toContain(`(${min}~${max.replaceAll('_', '')})`);
+    }
+  });
+
+  it('채팅 생성 변수 이름은 자격 증명으로 오탐되지 않는다 (공개 저장소 안전 검사 유지)', () => {
+    for (const name of ['GENERATION_START_TIMEOUT_MS', 'GENERATION_IDLE_TIMEOUT_MS', 'SSE_HEARTBEAT_INTERVAL_MS']) {
+      expect(isCredentialName(name), name).toBe(false);
+    }
+  });
+
   it('TOKENIZER_CACHE_DIR 기본 경로는 gitignore된 .cache/ 아래다', () => {
     expect(env.get('TOKENIZER_CACHE_DIR')?.startsWith('./.cache/')).toBe(true);
   });

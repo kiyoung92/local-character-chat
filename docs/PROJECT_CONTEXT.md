@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-30
 
-> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1은 I1(웹 UI 기반)·I2(변경 요청 가드 + 페르소나)·I3(캐릭터 CRUD)가 병합되었고 I4(세션·모델 선택)도 병합되었고(이슈 #9 / PR #10) I5(컨텍스트 빌더)는 검증 완료·PR 게시 대기다. 채팅, 기억, 이벤트 소비 등 나머지는 아직 설계 단계다.
+> M0(기반)과 M0 보강이 구현·검증·커밋되었다. 공개 저장소 전환 보강도 완료되었다. 공개 저장소에는 전체 이력이 하나의 초기 커밋으로 게시되었다 (단계 구분은 `docs/features`에만 기록). 이 문서의 명령어·버전·구조는 실제 코드 기준이다. M1은 I1(웹 UI 기반)·I2(변경 요청 가드 + 페르소나)·I3(캐릭터 CRUD)가 병합되었고 I4(세션·모델 선택, 이슈 #9 / PR #10)와 I5(컨텍스트 빌더, 이슈 #11 / PR #12)도 병합되었다. I6은 두 PR로 나누며 I6a(채팅 스트리밍 백엔드·계약)는 검증 완료·PR 게시 대기, I6b(웹 UI)는 계획이다. 기억, 이벤트 소비 등 나머지는 아직 설계 단계다.
 
 ## 새 세션 시작 가이드
 
@@ -25,7 +25,8 @@
    - [요구사항](REQUIREMENTS.md)
 
 활성 기능 기록:
-- [M1 컨텍스트 빌더](features/2026-11-30-m1-context-builder.md) (I5, 검증 완료·PR 게시 대기)
+- [M1 채팅 스트리밍 백엔드·계약](features/2026-11-30-m1-chat-streaming-api.md) (I6a, 검증 완료·PR 게시 대기. I6b 웹 UI는 같은 기록에 계획으로 있다)
+- [M1 컨텍스트 빌더](features/2026-11-30-m1-context-builder.md) (I5, 병합됨, 이슈 #11 / PR #12)
 - [M1 세션·모델 선택](features/2026-11-29-m1-sessions-models.md) (I4, 병합됨)
 - [M1 캐릭터 CRUD + 버전 발행 + 편집기](features/2026-11-29-m1-character-crud.md) (I3, 병합됨)
 - [M1 변경 요청 가드 + 페르소나](features/2026-11-29-m1-mutation-guard-personas.md) (I2, 병합됨), [M1 웹 UI 기반](features/2026-11-29-m1-web-ui-foundation.md) (I1, 병합됨)
@@ -105,14 +106,14 @@ pnpm 11 설정 (`pnpm-workspace.yaml`):
 | 인프라 중지 | `make down` (`docker compose --profile tools down`, 볼륨 유지, `-v` 사용 안 함) | Makefile 확인 |
 | 스키마 drift 검사 | `make db-drift` (빌드 후 임시 복사본에서 `drizzle-kit check` + `generate </dev/null`, 차이가 있으면 실패) | 통과 (2026-11-29) |
 | 빌드 | `make build` (`pnpm build` = `tsc -b tsconfig.build.json`) | 검증됨 |
-| 마이그레이션 | `make migrate` (`@lcc/db` migrate CLI, 멱등) | 통합 테스트로 검증 (`migrations.int.test.ts`) |
+| 마이그레이션 | `make migrate` (`@lcc/db` migrate CLI, 멱등. `0004`(I6a)는 api를 중지한 상태에서 실행, [로컬 실행 가이드](design/RUNBOOK.md#채팅-스트리밍-운영-m1-i6a)) | 통합 테스트로 검증 (`migrations.int.test.ts`) |
 | 시드 | `make seed` (`local` 사용자 1행, 멱등) | 통합 테스트로 검증 (`seed.int.test.ts`) |
 | 토픽 생성 | `make topics` (`config/topics.yaml` 기준 28개, 멱등) | 검증됨 |
 | 토크나이저 다운로드 | `make tokenizers` (빌드 후 `pnpm --filter @lcc/adapters run tokenizers`, 기본 chat 프로필의 토크나이저를 `TOKENIZER_CACHE_DIR`에 받음. 매니페스트 전체는 `pnpm --filter @lcc/adapters run tokenizers --all`). `make setup`이 `pnpm build` 뒤에 실행하며 `SKIP_TOKENIZERS=1`이면 건너뜀 | 구현 중 실제 다운로드로 매니페스트 sha256을 확정했고, 로드 결과가 Python `tokenizers`와 13/13 일치함을 I3 검증에서 확인. 다운로더는 단위 테스트(가짜 fetch)로 검증 |
 | 개발 서버 | `make dev` (up → build → tsc watch + api + worker + web). api `http://127.0.0.1:3000`, web `http://127.0.0.1:5173` | 검증됨 |
 | 타입체크 | `make typecheck` (`pnpm typecheck`: `tsc -b` + 패키지별 typecheck + 루트 tsconfig) | 통과 |
 | 린트 | `make lint` (`eslint . --max-warnings 0`) | 통과 |
-| 전체 테스트 | `make test` (typecheck → lint → `vitest run`). 네트워크·토크나이저 캐시 불필요 | 통과: 88 파일 / 2337 테스트 (M1 I3 2회차, 2026-11-29) |
+| 전체 테스트 | `make test` (typecheck → lint → `vitest run`). 네트워크·토크나이저 캐시 불필요 | 통과: 123 파일 / 3494 테스트 (M1 I6a 최종, 2026-11-30) |
 | 단위 테스트만 | `make test-unit` (`vitest run --exclude "**/*.int.test.ts"`) | 검증됨 |
 | E2E | `make e2e` (M1 이후 Playwright 예정, 현재 안내 메시지만 출력하고 종료 코드 0) | 검증됨 (플레이스홀더) |
 | 이미지 수동 테스트 | `make image-test PROMPT="..."` (mflux 서브프로세스. 최초 실행 시 모델 약 17GB 다운로드, 약 8GB RAM) | 단위 테스트만 검증, 실제 생성은 수동·선택 |
@@ -139,14 +140,14 @@ local-character-chat/
 
 | 위치 (패키지) | 역할 |
 |---|---|
-| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, `/api/personas`(I2), `/api/characters`(I3, `src/characters`, `src/tokenizer`), `/api/sessions`(I4, `src/sessions`), `/api/models`(I4, `src/models`), 컨텍스트 빌더(I5, `src/chat-context`: 순수 함수 `buildChatContext`와 플랫폼 템플릿, HTTP 노출 없음, [ADR-034](DECISIONS.md)), 공유 `OllamaModule`(`src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`, health와 models가 같은 인스턴스 사용), 4 MiB 본문 한도(`createApiFastifyAdapter`), 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
+| `apps/api` (`@lcc/api`) | NestJS + Fastify. `GET /api/health`, `/api/personas`(I2), `/api/characters`(I3, `src/characters`, `src/tokenizer`), `/api/sessions`(I4, `src/sessions`), `/api/models`(I4, `src/models`), 컨텍스트 빌더(I5, `src/chat-context`: 순수 함수 `buildChatContext`와 플랫폼 템플릿, HTTP 노출 없음, [ADR-034](DECISIONS.md)), 공유 `OllamaModule`(`src/infra/ollama.module.ts`, 토큰 `OLLAMA_HTTP_CLIENT`, health와 models가 같은 인스턴스 사용), **채팅 스트리밍(I6a, `src/chat`: `POST /api/sessions/:id/messages`, `GET /api/generations/:id/stream`, `ChatService`, `GenerationRunner`, `GenerationRegistry`, `InMemoryGenerationBuffer`, `GenerationStreams`(SSE), `sse.ts`, `generation-log.ts`, `llm-request.ts`), `src/infra/llm.module.ts`(토큰 `LLM_PROVIDER` = `OllamaLlmProvider`), `src/sessions/session-repository.module.ts`, `src/common/request-log.ts`(`Idempotency-Key` 헤더 값을 요청 로그에서 `[REDACTED]`로 가림)**, 4 MiB 본문 한도(`createApiFastifyAdapter`), 공통 zod 파이프/인터셉터/예외 필터. `createApp(env)`를 main과 테스트가 공유 |
 | `apps/worker` (`@lcc/worker`) | NestJS standalone context. 부팅 연결 점검, 하트비트, 시그널 종료. CLI: `create-topics`, `image-test`. consumer/OutboxRelay는 M3 |
 | `apps/web` (`@lcc/web`) | React + Vite. `src/app`(앱 셸), `src/routes`(코드 기반 라우트 트리, `id-params.ts`의 UUID 검증 파라미터), `src/router.ts`(`createAppRouter`), `src/components/ui`(shadcn 방식 `button`, `card`, 네이티브 `<select>` 래퍼 `select`)와 `src/components`(`EmptyState`, `ConfirmDialog` 등. `PlaceholderPage`는 I4에서 삭제됨), `src/lib`(`cn`), `src/features`(`home`(캐릭터 그리드), `characters`(편집기·상세·삭제, M1 I3), `sessions`(새 대화 대화상자 `NewSessionDialog`, 목록 `SessionList`, 대화 화면 `SessionPage`, M1 I4), `settings`(페르소나), `not-found`, `status`), 테마(`src/theme`), API 클라이언트(`src/api`), 스타일(`src/styles.css`: Tailwind 토큰) |
-| `packages/shared` (`@lcc/shared`) | 순수 zod: 브랜드 ID, enum 배열, `Result`, 이벤트 envelope, health/ApiError DTO, 설정, models/topics yaml 스키마, 캐릭터·세션(`sessions.ts`)·`/api/models`(`models.ts`) 계약, 매크로 치환 `substituteMacros`/`macroUserName`(`macros.ts`, 웹과 이후 I5가 공유) |
+| `packages/shared` (`@lcc/shared`) | 순수 zod: 브랜드 ID, enum 배열, `Result`, 이벤트 envelope, health/ApiError DTO, 설정, models/topics yaml 스키마, 캐릭터·세션(`sessions.ts`)·`/api/models`(`models.ts`) 계약, 매크로 치환 `substituteMacros`/`macroUserName`(`macros.ts`, 웹과 이후 I5가 공유), **채팅 계약(I6a, `chat.ts`: 전송 요청·응답, `Idempotency-Key` 스키마, SSE 이벤트 판별 유니온 `meta`/`token`/`done`/`error`/`cancelled`/`blocked`, `GENERATION_ERROR_CODES`와 한국어 메시지)** |
 | `packages/core` (`@lcc/core`) | 포트(인터페이스) 18개. 구현 없음. `@lcc/shared`만 의존 |
-| `packages/db` (`@lcc/db`) | Drizzle 스키마(26 테이블), 마이그레이션, `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI, 저장소(`src/repositories`: 페르소나, 캐릭터, 세션(`sessions.ts`, M1 I4, I5의 `getChatContextSource` 포함), `prompt-hash`) |
-| `packages/adapters` (`@lcc/adapters`) | env 스키마·`.env` 로더·YAML 로더, Ollama HTTP 클라이언트, Kafka 팩토리·`ensureTopics`, root logger, `withTimeout`, **토크나이저**(`src/tokenizer/*`: 매니페스트, HF 토큰 카운터, 휴리스틱, 추정기, 다운로더)와 CLI `src/cli/fetch-tokenizers.ts` (M1 I3) |
-| `packages/testing` (`@lcc/testing`) | `FakeLlmProvider`, `OllamaStub`, 컨테이너 헬퍼(`containers.ts`), 프로세스 헬퍼 |
+| `packages/db` (`@lcc/db`) | Drizzle 스키마(27 테이블), 마이그레이션(`0000`~`0004`), `createDbClient`, `runMigrations`, `seedLocalUser`, migrate/seed CLI, 저장소(`src/repositories`: 페르소나, 캐릭터, 세션(`sessions.ts`, M1 I4, I5의 `getChatContextSource`, I6a의 페이지네이션 `listActivePath` 포함), **채팅(`chat.ts`, I6a: `createChatRepository`의 `sendMessage`/`completeGeneration`/`failGeneration`/`failOrphanedGenerations`/`findIdempotency`)**, `prompt-hash`) |
+| `packages/adapters` (`@lcc/adapters`) | env 스키마·`.env` 로더·YAML 로더, Ollama HTTP 클라이언트(I6a: `chatStream`, `ollama-chat.ts` NDJSON 파서, `OllamaLlmProvider`, `LlmChatError`), Kafka 팩토리·`ensureTopics`, root logger, `withTimeout`, **토크나이저**(`src/tokenizer/*`: 매니페스트, HF 토큰 카운터, 휴리스틱, 추정기, 다운로더)와 CLI `src/cli/fetch-tokenizers.ts` (M1 I3) |
+| `packages/testing` (`@lcc/testing`) | `FakeLlmProvider`(I6a: `gate`, `holdAfterTokens`), `OllamaStub`(I6a: `/api/chat` NDJSON 모드), 컨테이너 헬퍼(`containers.ts`), 프로세스 헬퍼 |
 | `config/` | `models.yaml`(모델 레지스트리), `topics.yaml`(7개 토픽 정의, 확장 시 28개) |
 | `packages/db/migrations/` | `0000_extensions.sql`, `0001_init.sql`, `meta/` (drizzle-kit 생성물, 커밋 대상, ESLint 제외) |
 
@@ -188,6 +189,9 @@ local-character-chat/
 | `KAFKA_BROKERS` | 쉼표 구분 `host:port` 목록 (기본 `127.0.0.1:19092`) |
 | `KAFKA_CLIENT_ID` | Kafka 클라이언트 ID (기본 `lcc`) |
 | `OLLAMA_BASE_URL` | Ollama 주소 (기본 `http://127.0.0.1:11434`) |
+| `GENERATION_START_TIMEOUT_MS` | (I6a) 채팅 생성에서 Ollama 호출 시작부터 **첫 토큰(또는 완료)**까지의 제한 ms. 모델 콜드 로드·Ollama 대기열 포함. 1000~300000, 기본 120000. 초과하면 `timeout`으로 실패한다. 상한이 300000인 이유는 Node HTTP 클라이언트(undici)의 기본 `headersTimeout`/`bodyTimeout`이 300초이기 때문이다 ([ADR-035](DECISIONS.md)) |
+| `GENERATION_IDLE_TIMEOUT_MS` | (I6a) 첫 토큰 이후 **청크 사이** 최대 간격 ms. 1000~300000, 기본 60000. 초과하면 `timeout`으로 실패하고 부분 응답을 저장한다 |
+| `SSE_HEARTBEAT_INTERVAL_MS` | (I6a) SSE `: ping` 주석 프레임 간격 ms. 1000~60000, 기본 15000 |
 | `RERANKER` | 리랭커 provider `noop`/`onnx`/`http` (기본 `noop`. M0에서는 상태 표시만) |
 | `BLOB_ROOT` | blob·임시 파일 루트 (기본 `./data`, 워크스페이스 루트 기준) |
 | `MODELS_CONFIG_PATH` / `TOPICS_CONFIG_PATH` | `config/models.yaml` / `config/topics.yaml` 경로 (워크스페이스 루트 기준) |
@@ -204,7 +208,7 @@ local-character-chat/
 | 서비스 | 경계 |
 |---|---|
 | Hugging Face Hub (설치 시점만) | `make tokenizers`가 고정 호스트의 고정 리비전 URL에서 `tokenizer.json`/`tokenizer_config.json`을 내려받는다 (타임아웃 60초, sha256·크기 검증). **앱 런타임은 호출하지 않는다** ([ADR-029](DECISIONS.md)) |
-| Ollama (`:11434`, 호스트) | M0: `/api/version`, `/api/tags`(health 프로브). M1: `/api/chat`, `/api/embed`. LlmProvider/EmbeddingProvider 포트 뒤 |
+| Ollama (`:11434`, 호스트) | M0: `/api/version`, `/api/tags`(health 프로브). **M1 I6a: `/api/chat`(스트리밍 NDJSON, `OllamaLlmProvider`)**. `/api/embed`는 M4. LlmProvider/EmbeddingProvider 포트 뒤 |
 | Postgres (`:15432`, Docker) | 메타·메시지·벡터·outbox·트레이스 |
 | Kafka (`:19092`, Docker) | 도메인 이벤트. outbox를 통해서만 발행 (M3). M0: health 프로브, 토픽 생성 |
 | kafka-ui (`:18080`) | consumer lag·토픽 확인용. 인증 없음 (로컬 바인딩 전제). 기본 기동 대상이 아니며 `make kafka-ui`로만 띄운다 ([ADR-017](DECISIONS.md)) |
@@ -229,6 +233,9 @@ local-character-chat/
 | Card V2/V3 | 캐릭터 카드 교환 포맷 |
 | 슬롯 ① | 프롬프트 블록 ①(플랫폼 규칙 + 캐릭터 정의). 캐릭터 편집기의 토큰 추정은 작성자 필드(시스템 프롬프트·설명·성격·시나리오·예시 대화)만 센다 (I5 Q6 = B, 영구) |
 | 슬롯 ②④⑥⑦ | I5 컨텍스트 빌더의 나머지 블록: ② 페르소나, ④ 기록, ⑥ 플랫폼 후행 지시 + 캐릭터의 post-history, ⑦ 최신 사용자 메시지 ([LLM·모델](design/LLM_AND_MODELS.md#구현-현황-m1-i5-as-built)) |
+| generationId | 한 생성의 식별자. 조수 메시지의 UUIDv7과 같다 ([ADR-035](DECISIONS.md)) |
+| `Idempotency-Key` | 메시지 전송 재시도를 구분하는 헤더. 같은 키·같은 내용이면 200으로 기존 응답 ([ADR-036](DECISIONS.md)) |
+| 부팅 스윕 | api 시작 시 `streaming`으로 남은 메시지를 `failed`/`interrupted`로 바꾸는 작업 |
 | `context_overflow` | 고정 슬롯(①②⑥⑦)만으로 `num_ctx - 출력 예약`을 넘을 때 빌더가 돌려주는 오류 (LLM 호출 없음) |
 | 브랜드 ID | `z.uuid().brand<...>()`로 만든 타입 구분 ID (`SessionId`, `MessageId` 등) |
 | 포트 | `@lcc/core`의 인터페이스. 구현은 `@lcc/adapters` 또는 `@lcc/testing`(Fake) |

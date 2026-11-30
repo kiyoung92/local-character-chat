@@ -5,6 +5,8 @@ import { z } from 'zod';
 import {
   CharacterLangSchema,
   err,
+  FinishReasonSchema,
+  GenerationErrorCodeSchema,
   MessageIdSchema,
   MessageRoleSchema,
   MessageStatusSchema,
@@ -17,6 +19,8 @@ import type {
   CharacterId,
   CharacterLang,
   CharacterVersionId,
+  FinishReason,
+  GenerationErrorCode,
   MessageId,
   MessageRole,
   MessageStatus,
@@ -85,8 +89,30 @@ export interface SessionMessageRecord {
   readonly content: string;
   readonly status: MessageStatus;
   readonly modelProfileId: ModelProfileId | null;
+  // 완료된 응답의 종료 사유 (그 외 null)
+  readonly finishReason: FinishReason | null;
+  // failed 메시지의 실패 코드 (그 외 null)
+  readonly errorCode: GenerationErrorCode | null;
   readonly createdAt: Date;
   readonly editedAt: Date | null;
+}
+
+export interface SessionMessagePageOptions {
+  // 이 메시지(활성 경로 위)보다 오래된 메시지를 읽는다. 생략하면 리프부터
+  readonly before?: MessageId | undefined;
+  // 1 이상
+  readonly limit: number;
+}
+
+// 활성 경로의 한 페이지 (루트 쪽부터 시간 순). nextBefore = 더 오래된 페이지의 before 값, 루트까지 읽었으면 null
+export interface SessionMessagePage {
+  readonly items: readonly SessionMessageRecord[];
+  readonly nextBefore: MessageId | null;
+}
+
+// before가 활성 경로에 없음 (다른 분기/다른 대화/없는 메시지)
+export interface MessageNotOnActivePath {
+  readonly kind: 'before_not_on_path';
 }
 
 // 컨텍스트 빌더용: 대화에 고정된 버전의 프롬프트 필드
@@ -112,6 +138,8 @@ export interface ChatContextPersonaRecord {
 export interface ChatContextSourceRecord {
   readonly sessionId: SessionId;
   readonly modelProfileId: ModelProfileId;
+  // 같은 스냅샷의 active_leaf_id (전송 트랜잭션이 잠근 뒤 다시 비교한다)
+  readonly activeLeafId: MessageId | null;
   // 캐릭터의 현재 이름 ({{char}})
   readonly character: SessionCharacterRefRecord;
   readonly characterVersion: ChatContextVersionRecord;
@@ -162,8 +190,13 @@ export interface SessionRepository {
   update(owner: UserId, id: SessionId, data: UpdateSessionData): Promise<Result<SessionRecord, SessionNotFound>>;
   // soft delete. 메시지 행은 그대로 둔다
   remove(owner: UserId, id: SessionId): Promise<Result<void, SessionNotFound>>;
-  // active_leaf_id에서 루트까지의 경로를 루트부터 시간 순으로 반환한다 (리프가 없으면 [])
-  listActivePath(owner: UserId, id: SessionId): Promise<Result<readonly SessionMessageRecord[], SessionNotFound>>;
+  // 활성 경로의 최신 limit개(before가 있으면 그보다 오래된 limit개)를 루트 쪽부터 시간 순으로 반환한다.
+  // 리프가 없으면 빈 페이지. 경로를 거슬러 오르는 깊이는 limit + 1로 제한된다
+  listActivePath(
+    owner: UserId,
+    id: SessionId,
+    options: SessionMessagePageOptions,
+  ): Promise<Result<SessionMessagePage, SessionNotFound | MessageNotOnActivePath>>;
   // 컨텍스트 빌더 입력 원천 (고정 버전 내용, 현재 캐릭터 이름, 페르소나, 활성 경로). 쓰기는 하지 않는다
   getChatContextSource(owner: UserId, id: SessionId): Promise<Result<ChatContextSourceRecord, SessionNotFound>>;
 }
@@ -190,9 +223,30 @@ const ActivePathRowSchema = z.object({
   content: z.string(),
   status: MessageStatusSchema,
   model_profile_id: ModelProfileIdSchema.nullable(),
+  // finish_reason은 DB CHECK(0004)가 있어도 읽기 경계에서 한 번 더 검증한다
+  finish_reason: FinishReasonSchema.nullable(),
+  error_code: GenerationErrorCodeSchema.nullable(),
   created_at: TimestampSchema,
   edited_at: TimestampSchema.nullable(),
 });
+
+function toMessageRecords(rawRows: unknown): readonly SessionMessageRecord[] {
+  const rows = z.array(ActivePathRowSchema).parse(rawRows);
+  return rows.map((row) => ({
+    id: row.id,
+    parentId: row.parent_id,
+    role: row.role,
+    content: row.content,
+    status: row.status,
+    modelProfileId: row.model_profile_id,
+    finishReason: row.finish_reason,
+    errorCode: row.error_code,
+    createdAt: row.created_at,
+    editedAt: row.edited_at,
+  }));
+}
+
+const LocatedRowSchema = z.object({ parent_id: MessageIdSchema.nullable() });
 
 // 보이는 대화 조건 (대화 자체 + owner). 캐릭터 조건은 조인(select) 또는 EXISTS(update)로 붙인다
 function visibleSession(owner: UserId, id: SessionId): SQL | undefined {
@@ -234,8 +288,9 @@ const sessionColumns = {
   ...refColumns,
 };
 
-// 활성 리프 메시지 원문의 앞부분 (상관 서브쿼리). 리프가 다른 세션의 메시지면 무시한다
-const lastMessagePreview = sql<string | null>`(select left(${messages.content}, ${SESSION_MESSAGE_PREVIEW_LENGTH}) from ${messages} where ${messages.id} = ${chatSessions.activeLeafId} and ${messages.sessionId} = ${chatSessions.id})`;
+// 활성 리프 메시지 원문의 앞부분 (상관 서브쿼리). 리프가 다른 세션의 메시지면 무시한다.
+// 빈 내용(생성 중이거나 토큰 없이 실패한 응답)은 미리보기 없음(null)으로 본다
+const lastMessagePreview = sql<string | null>`(select nullif(left(${messages.content}, ${SESSION_MESSAGE_PREVIEW_LENGTH}), '') from ${messages} where ${messages.id} = ${chatSessions.activeLeafId} and ${messages.sessionId} = ${chatSessions.id})`;
 
 const summaryColumns = {
   id: chatSessions.id,
@@ -282,37 +337,99 @@ async function selectActivePath(
     ),
     path AS (
       SELECT m.id, m.parent_id, m.session_id, m.role, m.content, m.status, m.model_profile_id,
-             m.created_at, m.edited_at, 0 AS depth
+             m.finish_reason, m.error_code, m.created_at, m.edited_at, 0 AS depth
       FROM messages m
       WHERE m.id = ${leafId} AND m.session_id = ${sessionId}
       UNION ALL
       SELECT p.id, p.parent_id, p.session_id, p.role, p.content, p.status, p.model_profile_id,
-             p.created_at, p.edited_at, path.depth + 1
+             p.finish_reason, p.error_code, p.created_at, p.edited_at, path.depth + 1
       FROM path
       CROSS JOIN bound
       JOIN messages p ON p.id = path.parent_id AND p.session_id = path.session_id
       WHERE path.depth + 1 < bound.message_count
     ),
     first_visit AS (
-      SELECT DISTINCT ON (id) id, parent_id, role, content, status, model_profile_id, created_at, edited_at, depth
+      SELECT DISTINCT ON (id) id, parent_id, role, content, status, model_profile_id, finish_reason, error_code,
+             created_at, edited_at, depth
       FROM path
       ORDER BY id, depth
     )
-    SELECT id, parent_id, role, content, status, model_profile_id, created_at, edited_at
+    SELECT id, parent_id, role, content, status, model_profile_id, finish_reason, error_code, created_at, edited_at
     FROM first_visit
     ORDER BY depth DESC
   `);
-  const rows = z.array(ActivePathRowSchema).parse(result.rows);
-  return rows.map((row) => ({
-    id: row.id,
-    parentId: row.parent_id,
-    role: row.role,
-    content: row.content,
-    status: row.status,
-    modelProfileId: row.model_profile_id,
-    createdAt: row.created_at,
-    editedAt: row.edited_at,
-  }));
+  return toMessageRecords(result.rows);
+}
+
+// before가 활성 경로(리프 → 루트) 위에 있는지 확인하고 before의 parent_id를 돌려준다 (없으면 undefined).
+// id/parent_id만 읽는 좁은 경로 탐색이며, 비용은 리프에서 before까지의 거리(클라이언트가 이미 읽은 메시지 수)다.
+// 손상된 데이터의 순환은 selectActivePath와 같은 count(*) 상한으로 막는다.
+async function locateOnActivePath(
+  executor: Executor,
+  sessionId: SessionId,
+  leafId: MessageId,
+  before: MessageId,
+): Promise<{ readonly parentId: MessageId | null } | undefined> {
+  const result = await executor.execute(sql`
+    WITH RECURSIVE bound AS MATERIALIZED (
+      SELECT count(*) AS message_count FROM messages WHERE session_id = ${sessionId}
+    ),
+    locate AS (
+      SELECT m.id, m.parent_id, 0 AS depth
+      FROM messages m
+      WHERE m.id = ${leafId} AND m.session_id = ${sessionId}
+      UNION ALL
+      SELECT p.id, p.parent_id, locate.depth + 1
+      FROM locate
+      CROSS JOIN bound
+      JOIN messages p ON p.id = locate.parent_id AND p.session_id = ${sessionId}
+      WHERE locate.id <> ${before} AND locate.depth + 1 < bound.message_count
+    )
+    SELECT parent_id FROM locate WHERE id = ${before} LIMIT 1
+  `);
+  const [row] = z.array(LocatedRowSchema).parse(result.rows);
+  return row === undefined ? undefined : { parentId: row.parent_id };
+}
+
+// start에서 루트 쪽으로 최대 limit + 1개를 읽는다 (count(*) 없음: 깊이 상한이 순환도 막는다).
+// 순환이 있으면 처음 방문만 남긴다. 결과는 start부터(최신 먼저)다.
+async function selectPathPage(
+  executor: Executor,
+  sessionId: SessionId,
+  startId: MessageId,
+  limit: number,
+): Promise<readonly SessionMessageRecord[]> {
+  const result = await executor.execute(sql`
+    WITH RECURSIVE page AS (
+      SELECT m.id, m.parent_id, m.session_id, m.role, m.content, m.status, m.model_profile_id,
+             m.finish_reason, m.error_code, m.created_at, m.edited_at, 0 AS depth
+      FROM messages m
+      WHERE m.id = ${startId} AND m.session_id = ${sessionId}
+      UNION ALL
+      SELECT p.id, p.parent_id, p.session_id, p.role, p.content, p.status, p.model_profile_id,
+             p.finish_reason, p.error_code, p.created_at, p.edited_at, page.depth + 1
+      FROM page
+      JOIN messages p ON p.id = page.parent_id AND p.session_id = page.session_id
+      WHERE page.depth < ${limit}
+    ),
+    first_visit AS (
+      SELECT DISTINCT ON (id) id, parent_id, role, content, status, model_profile_id, finish_reason, error_code,
+             created_at, edited_at, depth
+      FROM page
+      ORDER BY id, depth
+    )
+    SELECT id, parent_id, role, content, status, model_profile_id, finish_reason, error_code, created_at, edited_at
+    FROM first_visit
+    ORDER BY depth ASC
+  `);
+  return toMessageRecords(result.rows);
+}
+
+// 최신 먼저인 limit + 1개 이하의 행을 페이지로 바꾼다 (넘친 1개는 다음 페이지가 있다는 표시)
+function toPage(newestFirst: readonly SessionMessageRecord[], limit: number): SessionMessagePage {
+  const hasMore = newestFirst.length > limit;
+  const items = newestFirst.slice(0, limit).reverse();
+  return { items, nextBefore: hasMore ? (items[0]?.id ?? null) : null };
 }
 
 // greetingIndex 0 = 첫 인사, i ≥ 1 = alternateGreetings[i - 1]. 범위를 넘으면 undefined
@@ -470,21 +587,40 @@ export function createSessionRepository(db: Database): SessionRepository {
       return deleted.length === 0 ? err({ kind: 'not_found' }) : ok(undefined);
     },
 
-    async listActivePath(owner, id) {
-      // (a) 보이는 대화의 활성 리프
-      const [session] = await db
-        .select({ activeLeafId: chatSessions.activeLeafId })
-        .from(chatSessions)
-        .innerJoin(characters, activeCharacterJoin)
-        .where(visibleSession(owner, id));
-      if (session === undefined) {
-        return err({ kind: 'not_found' });
-      }
-      if (session.activeLeafId === null) {
-        return ok([]);
-      }
-      // (b) 리프에서 루트까지의 경로
-      return ok(await selectActivePath(db, id, session.activeLeafId));
+    async listActivePath(owner, id, options) {
+      // 세 문장을 한 스냅샷에서 읽는다 (문장 사이에 커밋된 전송이 섞이지 않는다). 읽기 전용이라 잠금을 잡지 않는다
+      return db.transaction(
+        async (tx): Promise<Result<SessionMessagePage, SessionNotFound | MessageNotOnActivePath>> => {
+          // (a) 보이는 대화의 활성 리프
+          const [session] = await tx
+            .select({ activeLeafId: chatSessions.activeLeafId })
+            .from(chatSessions)
+            .innerJoin(characters, activeCharacterJoin)
+            .where(visibleSession(owner, id));
+          if (session === undefined) {
+            return err({ kind: 'not_found' });
+          }
+          if (session.activeLeafId === null) {
+            return options.before === undefined ? ok({ items: [], nextBefore: null }) : err({ kind: 'before_not_on_path' });
+          }
+          // (b) before가 있으면 활성 경로 위인지 확인하고 그 부모부터 읽는다
+          let startId: MessageId = session.activeLeafId;
+          if (options.before !== undefined) {
+            const located = await locateOnActivePath(tx, id, session.activeLeafId, options.before);
+            if (located === undefined) {
+              return err({ kind: 'before_not_on_path' });
+            }
+            if (located.parentId === null) {
+              // before가 루트: 더 오래된 메시지가 없다
+              return ok({ items: [], nextBefore: null });
+            }
+            startId = located.parentId;
+          }
+          // (c) 최대 limit + 1개
+          return ok(toPage(await selectPathPage(tx, id, startId, options.limit), options.limit));
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      );
     },
 
     async getChatContextSource(owner, id) {
@@ -526,6 +662,7 @@ export function createSessionRepository(db: Database): SessionRepository {
           return ok({
             sessionId: row.sessionId,
             modelProfileId: row.modelProfileId,
+            activeLeafId: row.activeLeafId,
             character: row.character,
             characterVersion: {
               id: version.id,

@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-30
 
-> **구현 상태**: `GET /api/health`(M0), `/api/personas` CRUD(M1 I2), `/api/characters` CRUD·버전 발행·토큰 추정(M1 I3), `/api/sessions` 생성·목록·조회·수정·삭제와 `GET /api/sessions/:id/messages`, `GET /api/models`(M1 I4)가 구현되었다. 아래 엔드포인트 표의 나머지(메시지 전송·SSE 등)는 합의된 목록이며 미구현이다.
+> **구현 상태**: `GET /api/health`(M0), `/api/personas` CRUD(M1 I2), `/api/characters` CRUD·버전 발행·토큰 추정(M1 I3), `/api/sessions` 생성·목록·조회·수정·삭제와 `GET /api/sessions/:id/messages`, `GET /api/models`(M1 I4), **`POST /api/sessions/:id/messages`·`GET /api/generations/:id/stream`·메시지 목록 페이지네이션(M1 I6a, 백엔드·계약, 웹 UI는 I6b)**이 구현되었다. 아래 엔드포인트 표의 나머지(취소·재생성·수정 등)는 합의된 목록이며 미구현이다.
 >
 > 합의된 엔드포인트 목록이다. 요청/응답 스키마 세부는 `packages/shared`의 zod 스키마가 단일 원천이며 M1 이후 구현과 함께 이 문서를 보강한다 (현재 미작성 항목은 `미정`).
 
@@ -11,9 +11,9 @@
 - 서버: NestJS (Fastify), `http://localhost:3000`, 경로 접두사 `/api`.
 - 인증: 없음. 고정 `local` 사용자(`CurrentUser` 포트).
 - 요청/응답 검증: zod + `ZodValidationPipe` (`packages/shared`).
-- 메시지 전송은 `Idempotency-Key` 헤더 필수. 중복이면 기존 `generationId` 반환. (저장 테이블은 I6에서 추가한다. I2에서는 도입하지 않았다.)
-- 스트리밍: SSE. `Last-Event-ID`로 재개. 이벤트 순서: `meta` → `token` × N → `done` | `blocked` | `error`.
-- 버저닝: URL 버전 없음 (`/api` 접두사만). 페이지네이션: 메시지 목록은 `?before=` 커서 방식으로 예정이며 세부는 I6에서 확정한다. **I4에서는 `?before=`/`?limit=`을 예약만 하고 400으로 거부한다** (`GET /api/sessions/:id/messages` 절 참고). 세션 목록은 `?limit=`(1~200)만 지원한다.
+- 메시지 전송은 `Idempotency-Key` 헤더 필수 (I6a 구현, 저장 테이블 `idempotency_keys`). 같은 키·같은 대화·같은 내용이면 **200**으로 기존 `{ generationId, userMessageId, assistantMessageId }`를 다시 돌려준다 ([ADR-036](DECISIONS.md)).
+- 스트리밍: SSE (I6a 구현). **생성은 `POST`에서 시작하고** `GET /api/generations/:id/stream`은 이미 시작된 생성의 메모리 버퍼를 구독만 한다 ([ADR-035](DECISIONS.md)). 이벤트 순서: `meta` → `token` × N → `done` | `error` (`cancelled`는 I7, `blocked`는 M7부터 발생, 스키마만 정의됨). **`Last-Event-ID`는 I6에서 무시한다** (재개는 I7).
+- 버저닝: URL 버전 없음 (`/api` 접두사만). 페이지네이션: 메시지 목록은 `?before=<messageId>` 커서 + `?limit=`(1~200, 기본 50)이며 응답에 `nextBefore`가 있다 (I6a, **기존 "전체 경로 반환"에서 바뀐 breaking change**, `GET /api/sessions/:id/messages` 절 참고). 세션 목록은 `?limit=`(1~200)만 지원한다.
 - **CORS 없음**: 브라우저는 Vite dev 서버 프록시(`/api` → `127.0.0.1:3000`)로 접근한다.
 - 서버는 기본 `127.0.0.1`에만 바인딩한다 (`API_HOST`).
 - **Host 허용 목록 (M0 보강)**: 모든 요청에 `onRequest` 훅이 적용된다. Host 헤더가 허용 목록에 없거나 없으면 라우팅 전에 **421** `MISDIRECTED_REQUEST`로 거부한다 (DNS rebinding 방어). 허용: `127.0.0.1`/`localhost` × (`API_PORT`, `WEB_DEV_PORT`), 루프백 `API_HOST`(IPv6는 `[::1]:포트`)와 `API_PORT`의 조합, 포트가 80이면 포트 없는 형태. 대소문자 무시. `/api/health`를 포함한 모든 경로에 적용. 아키텍처 설명: [아키텍처](ARCHITECTURE.md).
@@ -77,13 +77,20 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 | `NOT_FOUND` | 404 | 존재하지 않는 경로/리소스. 페르소나는 `Persona not found`, 캐릭터는 `Character not found`, 대화는 `Session not found` |
 | `CONFLICT` | 409 | 동시 변경 충돌. 페르소나는 `Persona was changed concurrently` (방어적 경로, 아래 참고). 캐릭터 버전 발행과 대화 생성은 `Character version is out of date` (기준 버전이 현재 버전과 다름, `details` 없음) |
 | `PAYLOAD_TOO_LARGE` | 413 | 요청 본문이 4 MiB 초과. `message`는 `Request body is too large` |
+| `GENERATION_IN_PROGRESS` | 409 | (I6a) 대화에서 이미 응답을 만드는 중. `message`는 "다른 창에서 응답을 만들고 있습니다. 완료된 뒤 다시 보내 주세요." |
+| `CONTEXT_OVERFLOW` | 422 | (I6a) 고정 슬롯(캐릭터 설정·페르소나·새 메시지)만으로 모델 컨텍스트를 넘음. 저장·LLM 호출 없음. `message`는 "메시지나 캐릭터 설정이 이 모델에 너무 깁니다. 메시지를 줄이거나 컨텍스트가 더 긴 모델을 선택하세요." |
+| `IDEMPOTENCY_KEY_REUSED` | 422 | (I6a) 같은 `Idempotency-Key`가 다른 대화 또는 다른 내용에 이미 쓰임. `message`는 "같은 요청 키가 다른 메시지에 이미 사용되었습니다." |
+| `MODEL_NOT_AVAILABLE` | 422 | (I6a) 대화의 모델 프로필이 레지스트리에 더 이상 없거나 chat 용도가 아님. `message`는 "이 대화의 모델을 사용할 수 없습니다. 다른 모델을 선택하세요." |
+| `GENERATION_NOT_FOUND` | 404 | (I6a) 모르는·만료된(종료 후 약 60초 뒤 퇴거)·다른 소유자의 `generationId`. `message`는 `Generation not found` |
+| `TOO_MANY_REQUESTS` | 429 | (I6a) 한 생성의 SSE 동시 구독자 10명 초과. `message`는 `Too many stream connections` |
+| `SERVICE_UNAVAILABLE` | 503 | (I6a) 서버 종료 중에 `POST`·`GET /stream`을 받음. `message`는 "서버가 종료되는 중입니다. 잠시 후 다시 시도하세요." (`/api/health`의 503은 이 코드가 아니라 `HealthResponse` 본문) |
 | `MISDIRECTED_REQUEST` | 421 | Host 헤더가 허용 목록에 없음 (`apps/api/src/common/host-allowlist.ts`). 본문: `{ "error": { "code": "MISDIRECTED_REQUEST", "message": "Request host is not allowed" } }` |
 | `INTERNAL` | 500 | 알 수 없는 예외. 스택 없이 일반 메시지 |
 | `RESPONSE_VALIDATION_FAILED` | 500 | 서버가 만든 응답이 `@ZodResponse` 스키마와 맞지 않을 때 (서버 버그). 내부에 로그 |
 
 - 구현: `apps/api/src/common` (`ZodValidationPipe`, `ZodResponseInterceptor`, `ApiExceptionFilter`).
 - **5xx 로그 (M1 I3)**: 서버는 5xx를 `{ errName, pgCode?, constraint?, stack(호출 프레임만) }`로만 기록한다. 예외 메시지와 `cause`는 남기지 않는다 (SQL 바인딩 파라미터에 사용자 입력이 들어갈 수 있음). 요청 본문은 로그에 남기지 않는다.
-- `HttpException`/Fastify 4xx는 상태 코드별로 코드가 매핑된다: 400 `BAD_REQUEST`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 405 `METHOD_NOT_ALLOWED`, 406 `NOT_ACCEPTABLE`, 409 `CONFLICT`, 413 `PAYLOAD_TOO_LARGE`, 415 `UNSUPPORTED_MEDIA_TYPE`, 422 `UNPROCESSABLE_ENTITY`, 429 `TOO_MANY_REQUESTS`, 그 외 4xx는 `HTTP_ERROR`. 5xx는 `INTERNAL`이며 일반 메시지만 노출한다 (`apps/api/src/common/api-exception.filter.ts`).
+- `HttpException`/Fastify 4xx는 상태 코드별로 코드가 매핑된다: 400 `BAD_REQUEST`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 405 `METHOD_NOT_ALLOWED`, 406 `NOT_ACCEPTABLE`, 409 `CONFLICT`, 413 `PAYLOAD_TOO_LARGE`, 415 `UNSUPPORTED_MEDIA_TYPE`, 422 `UNPROCESSABLE_ENTITY`, 429 `TOO_MANY_REQUESTS`, 그 외 4xx는 `HTTP_ERROR`. 5xx는 `INTERNAL`(일반 메시지만 노출)이며 예외로 **503은 `SERVICE_UNAVAILABLE`**이다 (I6a). 서버 종료 중 503은 내부 오류 로그를 남기지 않는다 (`apps/api/src/common/api-exception.filter.ts`).
 - 이미지 제공: `Cache-Control` immutable, `ETag=sha256`, `X-Content-Type-Options: nosniff`.
 
 ## 엔드포인트
@@ -108,10 +115,10 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 |---|---|---|
 | GET/POST | `/api/sessions` | 목록(`?characterId=`, `?limit=`) / 생성 (인사말 선택) (구현됨, M1 I4) |
 | GET/PATCH/DELETE | `/api/sessions/:id` | 조회 / **제목·모델만 수정** (리랭크 모드는 M6 전까지 계약에 없어 400) / 삭제(soft delete) (구현됨, M1 I4) |
-| GET | `/api/sessions/:id/messages` | 활성 경로 (구현됨, M1 I4. `?before=`/`?limit=`은 I6 전까지 400) |
-| POST | `/api/sessions/:id/messages` | 전송 → `{ generationId }` (`Idempotency-Key` 필수) |
-| GET | `/api/generations/:id/stream` | SSE (`Last-Event-ID` 재개) |
-| POST | `/api/generations/:id/cancel` | 중단 |
+| GET | `/api/sessions/:id/messages` | 활성 경로의 최신 페이지 `{ items, nextBefore }` (구현됨, M1 I4. 페이지네이션 `?before=`/`?limit=`은 M1 I6a) |
+| POST | `/api/sessions/:id/messages` | 전송 → 202 `{ generationId, userMessageId, assistantMessageId }` (`Idempotency-Key` 필수, 구현됨, M1 I6a) |
+| GET | `/api/generations/:id/stream` | SSE 구독 (구현됨, M1 I6a. `Last-Event-ID` 재개는 I7) |
+| POST | `/api/generations/:id/cancel` | 중단 (I7 예정) |
 | POST | `/api/messages/:id/regenerate` | 재생성 |
 | PATCH | `/api/messages/:id` | 수정 |
 | POST | `/api/sessions/:id/branch` | 분기 전환 `{ leafId }` |
@@ -369,11 +376,19 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 
 ### GET /api/sessions/:id/messages
 
+> **breaking change (M1 I6a, 2026-11-30)**: 쿼리 없이 호출하면 이제 활성 경로 **전체**가 아니라 **최신 50개**와 `nextBefore`를 돌려준다. `?before=`/`?limit=`은 400이 아니라 허용된다. 응답 항목에 `finishReason`, `errorCode`가 추가되고 응답에 `nextBefore`가 추가되었다. 소비자는 `apps/web`뿐이며 웹은 I6b에서 이 계약에 맞춘다 (I6a 시점의 웹은 첫 페이지만 보며, 첫 인사 하나뿐인 기존 대화에는 차이가 없다).
+
 - 인증: 없음
-- 요청: `:id` UUID. 쿼리 없음. **`?before=`와 `?limit=`은 I6의 페이지네이션용으로 예약되어 지금은 어떤 쿼리 키든 400 `VALIDATION_FAILED`**이다 (빈 strict 스키마)
-- 응답: **200** `{ "items": SessionMessage[] }`. `active_leaf_id`에서 `parent_id`를 따라 루트까지 올라간 **활성 경로**를 루트부터 시간 순으로 돌려준다 (재귀 CTE, 단계마다 같은 세션인지 확인, 깊이를 세션의 메시지 수로 제한해 손상된 순환을 끊고 각 메시지는 첫 방문만 남김, I5에서 `CYCLE` 절을 대체, [데이터 모델](DATA_MODEL.md#채팅-컨텍스트-읽기-m1-i5)). 리프가 없으면 `[]`. I4에서는 많아야 첫 인사 1개다. 항목: `id`, `parentId`, `role`, `content`(원문), `status`, `modelProfileId`(`null`), `createdAt`, `editedAt`. **I6의 페이지네이션 전까지 상한이 없다** (경로 전체를 반환)
-- 에러: 400 (형식이 잘못된 id 또는 쿼리), **404** `Session not found`
-- 예시: `{ "items": [ { "id": "00000000-0000-7000-8000-0000000000d1", "parentId": null, "role": "assistant", "content": "{{char}}: 안녕하세요, {{user}}님.", "status": "complete", "modelProfileId": null, "createdAt": "2026-11-29T00:00:00.000Z", "editedAt": null } ] }`
+- 요청: `:id` UUID. 쿼리 (`SessionMessagesQuerySchema`, strict, 알 수 없는 키는 400):
+  - `?limit=<1~200>` (선택, 기본 **50**, `^[0-9]{1,4}$` 숫자 문자열만)
+  - `?before=<messageId>` (선택): 이 메시지보다 **오래된** 페이지를 요청한다. 활성 경로 위의 메시지여야 한다
+- 응답: **200** `{ "items": SessionMessage[], "nextBefore": MessageId | null }`
+  - `items`는 요청한 페이지(리프에서 가까운 최신 `limit`개)를 **루트부터 시간 순**으로 정렬한 것이다. 리프가 없으면 `[]`.
+  - `nextBefore`: 더 오래된 메시지가 있으면 이 페이지의 **가장 오래된 항목의 id**(다음 요청의 `?before=`로 쓴다), 루트에 닿았으면 `null`.
+  - 항목: `id`, `parentId`, `role`, `content`(원문), `status`, `modelProfileId`, `createdAt`, `editedAt`, **`finishReason`**(`stop` | `length` | `null`, 완료된 응답에만), **`errorCode`**(`ollama_unavailable` | `model_not_installed` | `timeout` | `interrupted` | `internal` | `null`, `failed` 행에만). `status`가 `streaming`이면 생성 중이며 `content`는 `''`이다 (토큰은 DB가 아니라 SSE 버퍼에 있다, 완료 시 한 번에 저장).
+  - 경로 조회는 재귀 CTE로 리프에서 루트 방향으로 `limit + 1`개까지만 걷고(전체 `count(*)` 없음) 같은 세션인지 단계마다 확인한다 ([데이터 모델](DATA_MODEL.md#메시지-목록-페이지네이션-m1-i6a)).
+- 에러: 400 `VALIDATION_FAILED` (형식이 잘못된 id·`limit`·`before`, 알 수 없는 쿼리 키), 400 `before`가 이 대화의 **활성 경로에 없음** (`details`: `{ "path": "before", "message": "이 대화의 메시지 목록에 없는 메시지입니다." }`), **404** `Session not found`. 400끼리 어느 것이 먼저 보고되는지(예: `:id`와 쿼리가 모두 틀린 경우)는 **계약이 아니다**.
+- 예시: `GET /api/sessions/<id>/messages?limit=2` → `{ "items": [ { "id": "00000000-0000-7000-8000-0000000000d2", "parentId": "00000000-0000-7000-8000-0000000000d1", "role": "user", "content": "안녕", "status": "complete", "modelProfileId": null, "createdAt": "2026-11-30T00:00:00.000Z", "editedAt": null, "finishReason": null, "errorCode": null }, { "id": "00000000-0000-7000-8000-0000000000d3", "parentId": "00000000-0000-7000-8000-0000000000d2", "role": "assistant", "content": "", "status": "streaming", "modelProfileId": "qwen3-8b", "createdAt": "2026-11-30T00:00:01.000Z", "editedAt": null, "finishReason": null, "errorCode": null } ], "nextBefore": "00000000-0000-7000-8000-0000000000d2" }` (값은 예시). 다음 페이지: `?before=00000000-0000-7000-8000-0000000000d2&limit=2`.
 
 ### GET /api/models
 
@@ -387,11 +402,91 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 
 ### POST /api/sessions/:id/messages
 
-- 인증: 없음 (local 사용자)
-- 요청: 본문 스키마 미정. 헤더 `Idempotency-Key` 필수
-- 응답: `{ generationId }`
-- 에러: 미정
-- 예시: 미정
+사용자 메시지를 저장하고 **생성을 바로 시작한다** (M1 I6a, [ADR-035](DECISIONS.md), [ADR-036](DECISIONS.md)). 응답을 받은 클라이언트는 `GET /api/generations/:id/stream`으로 토큰을 구독한다. 구현: `apps/api/src/chat/*`.
+
+- 인증: 없음 (local 사용자). 변경 요청 가드 적용 (교차 출처 403, JSON이 아니면 415)
+- 요청:
+  - 헤더 **`Idempotency-Key`** 필수. 형식 `^[A-Za-z0-9._:-]{8,128}$` (예: UUID). 없거나 형식이 틀리면 400 `VALIDATION_FAILED`, `details` path `headers.idempotency-key`. 같은 헤더를 두 번 보내면 Node가 `", "`로 합치므로 형식 오류가 된다. 값은 응답·로그에 되돌려 주지 않는다 (요청 로그에서는 `[REDACTED]`).
+  - 본문 `{ "content": string }` (`SendMessageRequestSchema`, strict). `content`는 **원문 그대로 저장**한다 (trim·변환 없음). 공백뿐이거나 비어 있으면 "메시지를 입력하세요.", 10,000자(UTF-16 코드 유닛) 초과는 "메시지는 10000자 이하로 입력하세요.", NUL(`\u0000`)·단독 서러게이트는 "사용할 수 없는 문자가 포함되어 있습니다.", 알 수 없는 키는 400.
+  - `:id` UUID.
+- 응답:
+  - **202** `{ "generationId", "userMessageId", "assistantMessageId" }` (`SendMessageResponseSchema`). `generationId`는 `assistantMessageId`와 **같은 UUID**다 ([ADR-035](DECISIONS.md)). 응답 전에 스트림 버퍼가 열려 있으므로 곧바로 `GET /stream`을 호출해도 404가 나지 않는다.
+  - **200** 같은 `Idempotency-Key` + 같은 대화 + 같은 내용의 **재전송**(네트워크 재시도). 본문은 최초 응답과 같고 새 행을 만들지 않으며 LLM을 다시 호출하지 않는다 (생성이 아직 진행 중이어도 200).
+- 에러 우선순위 (앞에서 걸리면 그 응답, 거부 시 아무것도 쓰지 않음):
+  1. Fastify 훅: 421(Host) → 403/415(변경 요청 가드). 본문 4 MiB 초과는 413
+  2. **400** 헤더·본문·`:id` 검증. **셋 중 어느 것이 먼저 보고되는지는 계약이 아니다** (Nest가 파라미터 파이프를 병렬로 실행한다). 단일 오류는 각자의 path로 보고된다
+  3. 503 `SERVICE_UNAVAILABLE` (서버 종료 중, 새 전송을 받지 않음)
+  4. **404** `NOT_FOUND` `Session not found` (없음, 삭제됨, 캐릭터 삭제됨, 다른 소유자)
+  5. 200 재전송 또는 **422** `IDEMPOTENCY_KEY_REUSED`
+  6. **409** `GENERATION_IN_PROGRESS` (이 대화에서 생성 중. 다른 키로 보낸 경우)
+  7. **422** `MODEL_NOT_AVAILABLE`
+  8. **422** `CONTEXT_OVERFLOW` (소유자 결정 DQ1 = A: 전송을 거부한다. 메시지는 저장되지 않으며 LLM도 호출하지 않는다. 클라이언트는 입력한 텍스트를 유지한다)
+  9. **409** `CONFLICT` "대화가 다른 곳에서 바뀌었습니다. 최신 메시지를 확인한 뒤 다시 보내 주세요." (컨텍스트를 읽은 뒤 트랜잭션 사이에 활성 리프나 모델이 바뀜. 클라이언트는 목록을 새로 읽고 텍스트를 유지한다)
+  - 트랜잭션 안에서도 404/422/409 `GENERATION_IN_PROGRESS`가 다시 판정될 수 있다 (사전 검사 후 상태가 바뀐 경우).
+- 동시성: 같은 키로 20개를 동시에 보내도 행은 한 벌이며(202 하나, 나머지 200) 같은 `generationId`다. 서로 다른 키 두 개를 동시에 보내면 202 하나와 409 하나다. 5xx와 데드락(40P01)은 없다.
+- 부수 효과 (한 트랜잭션): 사용자 메시지(`complete`, `parent_id` = 이전 활성 리프 또는 `NULL`), 조수 메시지(`streaming`, `content ''`, `model_profile_id` = 전송 시점의 대화 모델), `active_leaf_id` = 조수 메시지, `last_active_at` 갱신, `idempotency_keys` 행. 커밋된 뒤 프로세스 안에서 생성이 시작된다. 같은 트랜잭션의 앞부분에서, 활성 리프가 `streaming`인데 살아 있는 생성이 없으면(서버 재시작으로 끊긴 행) 그 행을 `failed`/`interrupted`로 정리하고 새 전송을 받는다.
+- 생성 시작 조건: 컨텍스트는 `getChatContextSource` → `buildChatContext`로 만들고 `history` = 활성 경로(새 사용자 메시지·생성 중인 리프 제외), `latestUserMessage` = `content`다. Ollama에는 구조화된 `messages[]`로만 보낸다 ([LLM·모델](design/LLM_AND_MODELS.md#ollama-apichat-어댑터-m1-i6a-as-built)).
+- 예시:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/api/sessions/<session-id>/messages \
+  -H 'Origin: http://127.0.0.1:<WEB_DEV_PORT>' \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: example-key-0001' \
+  -d '{"content":"안녕하세요"}'
+# 202 {"generationId":"<assistant-message-id>","userMessageId":"<user-message-id>","assistantMessageId":"<assistant-message-id>"}
+# 같은 요청을 다시 보내면 200 + 같은 본문
+```
+
+### GET /api/generations/:id/stream
+
+진행 중이거나 막 끝난 생성의 토큰을 **Server-Sent Events**로 구독한다 (M1 I6a). 이 요청은 생성을 시작하지 않으며 프로세스 메모리의 `GenerationBuffer`를 읽기만 한다 ([ADR-035](DECISIONS.md)). Fastify 라우팅을 거치므로 Host 허용 목록(421)이 적용되고, 안전한 메서드라 변경 요청 가드는 적용되지 않으며, CORS 헤더는 없다.
+
+- 인증: 없음 (local 사용자). 다른 소유자의 생성은 404.
+- 요청: `:id`는 `generationId`(= 조수 메시지 UUID). 형식이 틀리면 400 `VALIDATION_FAILED`. `Last-Event-ID` 헤더는 **무시한다** (I6에서는 항상 offset 0부터 재생, 재개는 I7). `HEAD`는 헤더만 돌려주고 즉시 끝난다 (없으면 404).
+- 응답 헤더 (200): `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`. CORS 헤더 없음. 압축 없음.
+- 응답 본문: 연결마다 **항상 `meta`로 시작**하고(`id:` 없음) 이어서 버퍼의 모든 이벤트를 **offset 0부터 재생**한 뒤 새 이벤트를 실시간으로 이어 준다. 종료 이벤트(`done` 또는 `error`) 뒤에 서버가 응답을 끝낸다. 늦게 붙은 구독자와 여러 구독자는 같은 순서·내용을 받는다.
+
+| 이벤트(`event:`) | `id:` | `data:` (JSON, 스키마는 `packages/shared/src/chat.ts`) | 발생 |
+|---|---|---|---|
+| `meta` | 없음 | `{ generationId, userMessageId, assistantMessageId, modelProfileId, context: { truncated, excludedCount, firstIncludedMessageId } }` | 모든 연결의 첫 이벤트. `excludedCount > 0`이면 클라이언트가 D13 안내를 한 번 보인다 |
+| `token` | offset (0, 1, …) | `{ text }` | 토큰마다. 연결 순서대로의 `text` 이어붙임 = 최종 저장 `content` (NUL은 서버가 제거해 둘이 같다) |
+| `done` | 토큰 수 n (마지막 토큰 offset + 1) | `{ finishReason: 'stop' \| 'length', promptTokens: number \| null, completionTokens }` | 정상 종료. **DB 저장이 끝난 뒤** 보낸다 (이 이벤트를 받으면 메시지는 이미 `complete`) |
+| `error` | offset | `{ code, message }` (`code` ∈ `ollama_unavailable`, `model_not_installed`, `timeout`, `interrupted`, `internal`; `message`는 한국어) | 실패. **DB에 `failed` + 부분 내용 + `error_code`를 저장한 뒤** 보낸다 |
+| `cancelled` | offset | `{}` | **I7부터** 발생. 스키마만 정의되어 I6a는 보내지 않는다 |
+| `blocked` | offset | `{ reason }` | **M7부터** 발생. 스키마만 정의, 보내지 않는다 |
+
+- 순서: `meta` → `token` × N → `done` | `error` (| `cancelled`(I7) | `blocked`(M7)).
+- 하트비트: `SSE_HEARTBEAT_INTERVAL_MS`(기본 15초)마다 주석 프레임 `: ping`을 보낸다 (이벤트가 아님). 종료 후에는 멈춘다.
+- `error` 메시지(한국어): `ollama_unavailable` "Ollama에 연결할 수 없어 응답을 만들지 못했습니다. Ollama가 실행 중인지 확인하세요.", `model_not_installed` "모델 <model>이(가) 설치되어 있지 않습니다. `ollama pull <model>`로 설치하거나 다른 모델을 선택하세요.", `timeout` "응답 시간이 초과되었습니다.", `interrupted` "서버가 다시 시작되어 응답이 중단되었습니다.", `internal` "응답을 만드는 중 오류가 발생했습니다.".
+- 스트림이 열리기 전(응답 헤더 전송 전)의 에러는 일반 JSON 에러 본문이다:
+  - 400 `VALIDATION_FAILED` 형식이 잘못된 id
+  - 404 `GENERATION_NOT_FOUND` 모르는·퇴거된(종료 후 약 60초)·다른 소유자의 id
+  - 421 허용되지 않은 Host
+  - 429 `TOO_MANY_REQUESTS` 한 생성의 동시 구독자 10명 초과 (11번째)
+  - 503 `SERVICE_UNAVAILABLE` 서버 종료 중
+- 연결이 끊겨도 **생성은 중단되지 않는다** (I6 임시 규칙, 유예 후 중단은 I7, [ADR-023](DECISIONS.md)). 다시 붙으면 처음부터 재생한다. 종료 후 약 60초가 지나 버퍼에서 퇴거되면 404이며, 이때 클라이언트는 메시지 목록을 새로 읽는다.
+- 서버 재시작: 메모리 버퍼는 사라진다. 재시작 시 `streaming`으로 남은 행은 `failed`/`interrupted`로 바뀐다.
+- 예시 (값은 예시):
+
+```
+event: meta
+data: {"generationId":"<id>","userMessageId":"<id>","assistantMessageId":"<id>","modelProfileId":"qwen3-8b","context":{"truncated":false,"excludedCount":0,"firstIncludedMessageId":"<id>"}}
+
+id: 0
+event: token
+data: {"text":"안녕"}
+
+: ping
+
+id: 1
+event: token
+data: {"text":"하세요."}
+
+id: 2
+event: done
+data: {"finishReason":"stop","promptTokens":412,"completionTokens":2}
+```
 
 ### GET /api/blobs/:sha256
 
@@ -411,3 +506,4 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 | 2026-11-29 | M1 I3: `/api/characters` CRUD(`GET`/`POST`, `GET`/`PATCH`/`DELETE :id`), `POST /api/characters/:id/versions`, `POST /api/characters/token-estimate` 구현. `PATCH`는 이름만 수정하며 "초안 수정" 서술을 삭제(초안 스키마 없음, D7). 전역 본문 한도 4 MiB와 413 `PAYLOAD_TOO_LARGE`, 5xx 로그에서 메시지·`cause` 제외 |
 | 2026-11-29 | M1 I4: `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, `GET /api/sessions/:id/messages`, `GET /api/models` 구현. 생성은 캐릭터→페르소나 `FOR SHARE` 잠금과 오류 우선순위(400 모델 → 404 캐릭터 → 409 → 400 첫 인사 → 404 페르소나), 첫 인사는 원문 그대로 첫 메시지로 저장. `PATCH`는 제목·모델만(`rerankMode`는 M6까지 400). 메시지 `?before=`/`?limit=`은 I6까지 400. 목록은 `last_active_at DESC NULLS LAST, id ASC`, 미리보기 원문 200자. `/api/models`는 `HEALTH_TIMEOUT_MS`로 제한되고 Ollama 장애 시 `installed: null`. 에러 메시지 `Session not found` 추가, 마이그레이션 없음 |
 | 2026-11-30 | M1 I5: **새 엔드포인트 없음**, 계약 변경 없음. 컨텍스트 빌더는 api 내부 함수이며 I6이 호출한다. 토큰 추정 응답의 설명에서 "I5 전까지"를 지우고 작성자 필드만 센다고 확정 (Q6 = B). 활성 경로 조회의 내부 쿼리만 바뀌었다 (결과 동일) |
+| 2026-11-30 | **M1 I6a (채팅 스트리밍 백엔드·계약)**: `POST /api/sessions/:id/messages`(202/200, `Idempotency-Key` 필수, 한 트랜잭션 쓰기, 오류 우선순위), `GET /api/generations/:id/stream`(SSE `meta`/`token`/`done`/`error`, `cancelled`·`blocked`는 정의만, `id:` = offset, 하트비트, `Last-Event-ID` 무시) 구현. **breaking change**: `GET /api/sessions/:id/messages`가 최신 50개 + `nextBefore`를 반환하고 `?before=`/`?limit=`이 허용됨 (이전: 전체 경로, 쿼리는 400). 메시지 항목에 `finishReason`/`errorCode` 추가. 에러 코드 `GENERATION_IN_PROGRESS`(409), `CONTEXT_OVERFLOW`(422), `IDEMPOTENCY_KEY_REUSED`(422), `MODEL_NOT_AVAILABLE`(422), `GENERATION_NOT_FOUND`(404), `TOO_MANY_REQUESTS`(429), `SERVICE_UNAVAILABLE`(503) 추가. 마이그레이션 `0004_chat_streaming` ([기능 기록](features/2026-11-30-m1-chat-streaming-api.md)) |

@@ -267,3 +267,52 @@ export async function createSandboxWorkspace(options: { readonly extraMigration?
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
 }
+
+// 풀의 쿼리를 가로채는 프록시 (drizzle은 pool.query와 pool.connect()의 client.query를 모두 쓴다).
+// 각 문장이 서버로 가기 "직전"에 beforeQuery(sql 텍스트)를 await한다. 던지면 그 문장은 실행되지 않는다.
+// 다른 연결로 변경을 커밋하거나(경합 주입), 특정 문장을 실패시키거나(롤백 검증), 문장 앞에서 멈추는(잠금 순서 관찰) 데 쓴다.
+export function interceptPoolQueries(real: pg.Pool, beforeQuery: (sql: string) => Promise<void> | void): pg.Pool {
+  function queryText(first: unknown): string {
+    if (typeof first === 'string') {
+      return first;
+    }
+    if (typeof first === 'object' && first !== null && 'text' in first && typeof first.text === 'string') {
+      return first.text;
+    }
+    return '';
+  }
+  // 함수 속성은 원래 객체에 묶어서 돌려준다 (프록시를 거쳐도 this가 원본이다)
+  function bound(target: object, value: unknown): unknown {
+    if (typeof value !== 'function') {
+      return value;
+    }
+    return (...args: unknown[]): unknown => Reflect.apply(value, target, args);
+  }
+  function guardedQuery(target: object, value: unknown): (...args: unknown[]) => Promise<unknown> {
+    return async (...args: unknown[]): Promise<unknown> => {
+      await beforeQuery(queryText(args[0]));
+      const run = bound(target, value);
+      if (typeof run !== 'function') {
+        throw new TypeError('query is not a function');
+      }
+      return Reflect.apply(run, undefined, args);
+    };
+  }
+  function wrapClient(client: pg.PoolClient): pg.PoolClient {
+    return new Proxy(client, {
+      get(target, property) {
+        const value: unknown = Reflect.get(target, property);
+        return property === 'query' ? guardedQuery(target, value) : bound(target, value);
+      },
+    });
+  }
+  return new Proxy(real, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property);
+      if (property === 'connect') {
+        return async (): Promise<pg.PoolClient> => wrapClient(await target.connect());
+      }
+      return property === 'query' ? guardedQuery(target, value) : bound(target, value);
+    },
+  });
+}

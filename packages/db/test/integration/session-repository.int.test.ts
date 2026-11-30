@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-import { CharacterIdSchema, ModelProfileIdSchema, PersonaIdSchema, SessionIdSchema, UserIdSchema } from '@lcc/shared';
-import type { CharacterContent, CharacterId, PersonaId, SessionId, UserId } from '@lcc/shared';
+import { CharacterIdSchema, MessageIdSchema, ModelProfileIdSchema, PersonaIdSchema, SessionIdSchema, UserIdSchema, ok } from '@lcc/shared';
+import type { CharacterContent, CharacterId, MessageId, PersonaId, Result, SessionId, UserId } from '@lcc/shared';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -12,8 +12,12 @@ import type {
   CharacterRecord,
   CharacterRepository,
   CreateSessionData,
+  MessageNotOnActivePath,
   PersonaRecord,
   PersonaRepository,
+  SessionMessagePageOptions,
+  SessionMessageRecord,
+  SessionNotFound,
   SessionRecord,
   SessionRepository,
 } from '../../src/index.js';
@@ -116,6 +120,25 @@ async function mkSession(owner: UserId, character: CharacterRecord, overrides: P
     throw new Error(`session create failed: ${result.error.kind}`);
   }
   return result.value;
+}
+
+// 활성 경로 전체(기본 limit 200)를 배열로 돌려준다. 페이지 계약은 'listActivePath 페이지' 블록에서 따로 검증한다
+async function listPath(
+  owner: UserId,
+  id: SessionId,
+  options: SessionMessagePageOptions = { limit: 200 },
+): Promise<Result<readonly SessionMessageRecord[], SessionNotFound | MessageNotOnActivePath>> {
+  const page = await sessions.listActivePath(owner, id, options);
+  return page.ok ? ok(page.value.items) : page;
+}
+
+// noUncheckedIndexedAccess를 피하는 인덱스 접근 (없으면 테스트 오류)
+function at<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) {
+    throw new Error(`no item at ${String(index)}`);
+  }
+  return item;
 }
 
 function randomCharacterId(): CharacterId {
@@ -366,7 +389,7 @@ describe('create: 첫 인사 메시지 (AC2, AC3)', () => {
 
     expect(await messageRows(record.id)).toHaveLength(0);
     expect((await sessionRow(record.id)).active_leaf_id).toBeNull();
-    expect(await sessions.listActivePath(owner, record.id)).toEqual({ ok: true, value: [] });
+    expect(await listPath(owner, record.id)).toEqual({ ok: true, value: [] });
     expect((await sessions.list(owner, { limit: 10 }))[0]?.lastMessagePreview).toBeNull();
   });
 
@@ -978,7 +1001,7 @@ describe('가시성: 모든 경로에서 삭제된 대화와 삭제된 캐릭터
     expect(await sessions.update(owner, hidden.id, { title: '바꾸기' })).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.update(owner, hidden.id, { modelProfileId: MISTRAL })).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.remove(owner, hidden.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
-    expect(await sessions.listActivePath(owner, hidden.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
+    expect(await listPath(owner, hidden.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
     // 거부된 변경은 행을 바꾸지 않는다
     const row = await sessionRow(hidden.id);
     expect(row.title).toBe('');
@@ -996,7 +1019,7 @@ describe('가시성: 모든 경로에서 삭제된 대화와 삭제된 캐릭터
     expect((await sessions.list(owner, { limit: 200 })).map((item) => item.id)).toEqual([kept.id]);
     expect(await sessions.get(owner, gone.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.update(owner, gone.id, { title: '바꾸기' })).toEqual({ ok: false, error: { kind: 'not_found' } });
-    expect(await sessions.listActivePath(owner, gone.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
+    expect(await listPath(owner, gone.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect((await sessionRow(gone.id)).title).toBe('');
   });
 
@@ -1011,7 +1034,7 @@ describe('가시성: 모든 경로에서 삭제된 대화와 삭제된 캐릭터
     expect(await sessions.get(other, mine.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.update(other, mine.id, { title: '남의 것' })).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.remove(other, mine.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
-    expect(await sessions.listActivePath(other, mine.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
+    expect(await listPath(other, mine.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect((await sessionRow(mine.id)).deleted_at).toBeNull();
   });
 
@@ -1022,7 +1045,7 @@ describe('가시성: 모든 경로에서 삭제된 대화와 삭제된 캐릭터
     expect(await sessions.get(owner, id)).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.update(owner, id, { title: 'x' })).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await sessions.remove(owner, id)).toEqual({ ok: false, error: { kind: 'not_found' } });
-    expect(await sessions.listActivePath(owner, id)).toEqual({ ok: false, error: { kind: 'not_found' } });
+    expect(await listPath(owner, id)).toEqual({ ok: false, error: { kind: 'not_found' } });
   });
 
   it('페르소나 대화 수: 대화 soft delete와 캐릭터 삭제 후 줄어든다', async () => {
@@ -1265,6 +1288,29 @@ describe('list: 정렬, 필터, limit, 미리보기 (AC14)', () => {
     await mkSession(owner, character);
 
     expect((await sessions.list(owner, { limit: 10 }))[0]?.lastMessagePreview).toBe('{{char}}: 안녕, {{user}}');
+  });
+
+  it('리프의 내용이 빈 문자열이면(생성 중·실패한 빈 응답) 미리보기는 null이다 (I6, nullif)', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const user = await insertMessage(pool(), record.id, { role: 'user', content: '질문' });
+    const streaming = await insertMessage(pool(), record.id, { parentId: user, role: 'assistant', status: 'streaming', content: '' });
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, streaming]);
+
+    expect((await sessions.list(owner, { limit: 10 }))[0]?.lastMessagePreview).toBeNull();
+
+    // 부분 응답이 저장되면 그 내용이 미리보기다
+    await pool().query("UPDATE messages SET status = 'failed', content = '부분 응답', error_code = 'timeout' WHERE id = $1", [streaming]);
+    expect((await sessions.list(owner, { limit: 10 }))[0]?.lastMessagePreview).toBe('부분 응답');
+  });
+
+  it('공백뿐인 내용은 null이 아니라 그대로 미리보기다 (빈 문자열만 null로 바꾼다)', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const leaf = await insertMessage(pool(), record.id, { role: 'user', content: '   ' });
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, leaf]);
+
+    expect((await sessions.list(owner, { limit: 10 }))[0]?.lastMessagePreview).toBe('   ');
   });
 
   it('미리보기는 200자까지 자른다 (200자는 그대로, 201자부터 잘린다)', async () => {
@@ -1515,7 +1561,7 @@ describe('listActivePath (AC21)', () => {
     const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '{{char}} 인사' });
     const record = await mkSession(owner, character);
 
-    const path = await sessions.listActivePath(owner, record.id);
+    const path = await listPath(owner, record.id);
 
     expect(path.ok).toBe(true);
     if (!path.ok) {
@@ -1539,7 +1585,7 @@ describe('listActivePath (AC21)', () => {
     const character = await mkCharacter(owner, '예시 캐릭터', { greeting: '' });
     const record = await mkSession(owner, character);
 
-    expect(await sessions.listActivePath(owner, record.id)).toEqual({ ok: true, value: [] });
+    expect(await listPath(owner, record.id)).toEqual({ ok: true, value: [] });
   });
 
   it('여러 단계 경로를 루트부터 리프까지 순서대로 돌려주고 형제 가지는 제외한다', async () => {
@@ -1557,7 +1603,7 @@ describe('listActivePath (AC21)', () => {
     await pool().query("UPDATE messages SET model_profile_id = 'qwen3-8b', edited_at = '2026-02-03T04:05:06Z' WHERE id = $1", [assistant1]);
     await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, user2]);
 
-    const path = await sessions.listActivePath(owner, record.id);
+    const path = await listPath(owner, record.id);
 
     expect(path.ok && path.value.map((message) => message.content)).toEqual(['루트 인사', '사용자 1', '응답 1', '사용자 2']);
     expect(path.ok && path.value.map((message) => message.id)).toEqual([root, user1, assistant1, user2]);
@@ -1578,7 +1624,7 @@ describe('listActivePath (AC21)', () => {
     const other = await insertMessage(pool(), record.id, { parentId: user1, role: 'assistant', content: '응답 B' });
     await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, other]);
 
-    const path = await sessions.listActivePath(owner, record.id);
+    const path = await listPath(owner, record.id);
 
     expect(path.ok && path.value.map((message) => message.content)).toEqual(['루트 인사', '사용자 1', '응답 B']);
   });
@@ -1593,7 +1639,7 @@ describe('listActivePath (AC21)', () => {
     }
     await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, parent]);
 
-    const path = await sessions.listActivePath(owner, record.id);
+    const path = await listPath(owner, record.id);
 
     expect(path.ok && path.value.map((message) => message.content)).toEqual(Array.from({ length: 60 }, (_unused, index) => `메시지 ${String(index)}`));
   });
@@ -1607,7 +1653,7 @@ describe('listActivePath (AC21)', () => {
     const foreign = (await messageRows(other.id))[0]?.id ?? '';
     await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [target.id, foreign]);
 
-    expect(await sessions.listActivePath(owner, target.id)).toEqual({ ok: true, value: [] });
+    expect(await listPath(owner, target.id)).toEqual({ ok: true, value: [] });
   });
 
   it('손상된 데이터의 부모 순환도 무한 반복하지 않고 각 메시지를 한 번씩만 돌려준다 (깊이 상한 + 첫 방문 선택)', async () => {
@@ -1620,7 +1666,7 @@ describe('listActivePath (AC21)', () => {
     await pool().query('UPDATE messages SET parent_id = $2 WHERE id = $1', [root, leaf]);
     await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, leaf]);
 
-    const path = await sessions.listActivePath(owner, record.id);
+    const path = await listPath(owner, record.id);
 
     expect(path.ok && path.value.map((message) => message.id).sort()).toEqual([root, middle, leaf].sort());
     expect(path.ok && path.value).toHaveLength(3);
@@ -1643,7 +1689,7 @@ describe('listActivePath (AC21)', () => {
     await insertMessage(pool(), record.id, { parentId: sibling, role: 'user', content: '형제 가지의 자식' });
     await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, leaf]);
 
-    const path = await sessions.listActivePath(owner, record.id);
+    const path = await listPath(owner, record.id);
     const source = await sessions.getChatContextSource(owner, record.id);
 
     const expected = [cycle1, cycle2, cycle3, tail1, tail2, leaf].sort();
@@ -1702,24 +1748,67 @@ describe('listActivePath (AC21)', () => {
       return { owner, record, ...ends };
     }
 
-    it('10,000개 메시지의 사슬을 listActivePath가 루트부터 순서대로, 제한 시간 안에 돌려준다', async () => {
-      const { owner, record, rootId, leafId } = await chainFixture();
+    it('10,000개 메시지의 사슬: 최신 페이지(limit 200)는 제한 시간 안에 리프 쪽 200개를 순서대로 돌려준다 (AC18)', async () => {
+      const { owner, record, leafId } = await chainFixture();
 
       const startedAt = performance.now();
-      const path = await sessions.listActivePath(owner, record.id);
+      const page = await sessions.listActivePath(owner, record.id, { limit: 200 });
       const elapsedMs = performance.now() - startedAt;
 
-      expect(path.ok).toBe(true);
-      const messages = path.ok ? path.value : [];
-      expect(messages).toHaveLength(CHAIN_LENGTH);
-      expect(messages[0]?.id).toBe(rootId);
-      expect(messages.at(-1)?.id).toBe(leafId);
-      expect(messages[0]?.parentId).toBeNull();
-      // 모든 메시지가 바로 앞 메시지를 부모로 가진다 (루트부터 순서대로)
-      expect(messages.every((message, index) => index === 0 || message.parentId === messages[index - 1]?.id)).toBe(true);
-      expect(messages.map((message) => message.content.slice(0, message.content.indexOf(' ', 8) + 1))).toEqual(expectedPrefixes(CHAIN_LENGTH));
-      expect(new Set(messages.map((message) => message.id)).size).toBe(CHAIN_LENGTH);
+      expect(page.ok).toBe(true);
+      const items = page.ok ? page.value.items : [];
+      expect(items).toHaveLength(200);
+      expect(items.at(-1)?.id).toBe(leafId);
+      expect(items.every((message, index) => index === 0 || message.parentId === items[index - 1]?.id)).toBe(true);
+      expect(items.map((message) => message.content.slice(0, message.content.indexOf(' ', 8) + 1))).toEqual(
+        expectedPrefixes(CHAIN_LENGTH).slice(CHAIN_LENGTH - 200),
+      );
+      expect(page.ok && page.value.nextBefore).toBe(items[0]?.id);
       expect(elapsedMs).toBeLessThan(TIME_BOUND_MS);
+    });
+
+    it('10,000개 메시지의 사슬: 가장 깊은 before(루트 바로 다음 메시지)도 제한 시간 안에 처리한다 (AC18)', async () => {
+      const { owner, record, rootId } = await chainFixture();
+      const second = await pool().query<{ id: string }>('SELECT id FROM messages WHERE session_id = $1 AND parent_id = $2', [record.id, rootId]);
+      const before = MessageIdSchema.parse(second.rows[0]?.id);
+
+      const startedAt = performance.now();
+      const page = await sessions.listActivePath(owner, record.id, { before, limit: 200 });
+      const elapsedMs = performance.now() - startedAt;
+
+      expect(page).toEqual({ ok: true, value: { items: [expect.objectContaining({ id: rootId, parentId: null })], nextBefore: null } });
+      expect(elapsedMs).toBeLessThan(TIME_BOUND_MS);
+    });
+
+    it('10,000개 메시지의 사슬: before 커서를 따라 200개씩 50페이지로 빠짐·중복 없이 전체를 복원하고 페이지마다 제한 시간 안이다 (AC18)', async () => {
+      const { owner, record, rootId, leafId } = await chainFixture();
+      const collected: SessionMessageRecord[][] = [];
+      let before: MessageId | undefined;
+      let slowestMs = 0;
+
+      for (let pages = 0; pages < 60; pages += 1) {
+        const startedAt = performance.now();
+        const page = await sessions.listActivePath(owner, record.id, { ...(before === undefined ? {} : { before }), limit: 200 });
+        slowestMs = Math.max(slowestMs, performance.now() - startedAt);
+        if (!page.ok) {
+          throw new Error(`page ${String(pages)} failed: ${page.error.kind}`);
+        }
+        collected.unshift([...page.value.items]);
+        if (page.value.nextBefore === null) {
+          break;
+        }
+        before = page.value.nextBefore;
+      }
+
+      const all = collected.flat();
+      expect(collected).toHaveLength(CHAIN_LENGTH / 200);
+      expect(all).toHaveLength(CHAIN_LENGTH);
+      expect(all[0]?.id).toBe(rootId);
+      expect(all.at(-1)?.id).toBe(leafId);
+      expect(new Set(all.map((message) => message.id)).size).toBe(CHAIN_LENGTH);
+      expect(all.every((message, index) => index === 0 || message.parentId === all[index - 1]?.id)).toBe(true);
+      expect(all.map((message) => message.content.slice(0, message.content.indexOf(' ', 8) + 1))).toEqual(expectedPrefixes(CHAIN_LENGTH));
+      expect(slowestMs).toBeLessThan(TIME_BOUND_MS);
     });
 
     it('10,000개 메시지의 사슬을 getChatContextSource가 같은 경로로, 제한 시간 안에 돌려준다', async () => {
@@ -1736,9 +1825,9 @@ describe('listActivePath (AC21)', () => {
       expect(messages.at(-1)?.id).toBe(leafId);
       expect(messages.map((message) => message.content.slice(0, message.content.indexOf(' ', 8) + 1))).toEqual(expectedPrefixes(CHAIN_LENGTH));
       expect(elapsedMs).toBeLessThan(TIME_BOUND_MS);
-      // listActivePath와 같은 결과다
-      const listed = await sessions.listActivePath(owner, record.id);
-      expect(listed.ok && listed.value.map((message) => message.id)).toEqual(messages.map((message) => message.id));
+      // listActivePath(최신 200개)는 이 경로의 끝부분과 같다
+      const listed = await listPath(owner, record.id);
+      expect(listed.ok && listed.value.map((message) => message.id)).toEqual(messages.slice(-200).map((message) => message.id));
     });
   });
 
@@ -1750,10 +1839,232 @@ describe('listActivePath (AC21)', () => {
     const foreign = await mkSession(owner, character);
     await sessions.remove(owner, removed.id);
 
-    expect(await sessions.listActivePath(owner, removed.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
-    expect(await sessions.listActivePath(other, foreign.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
-    expect(await sessions.listActivePath(owner, randomSessionId())).toEqual({ ok: false, error: { kind: 'not_found' } });
+    expect(await listPath(owner, removed.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
+    expect(await listPath(other, foreign.id)).toEqual({ ok: false, error: { kind: 'not_found' } });
+    expect(await listPath(owner, randomSessionId())).toEqual({ ok: false, error: { kind: 'not_found' } });
     expect(await messageRows(removed.id)).toHaveLength(1);
+  });
+});
+
+describe('listActivePath 페이지 (M1 I6, AC18)', () => {
+  // greeting이 없는 세션에 길이 count의 선형 사슬(m1 ... mN)을 만들고 마지막 메시지를 활성 리프로 둔다
+  async function chainSession(count: number): Promise<{ readonly owner: UserId; readonly sessionId: SessionId; readonly ids: readonly MessageId[] }> {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const ids: MessageId[] = [];
+    let parent: string | null = null;
+    for (let index = 1; index <= count; index += 1) {
+      const id = await insertMessage(pool(), record.id, { parentId: parent, role: index % 2 === 1 ? 'user' : 'assistant', content: `m${String(index)}` });
+      ids.push(MessageIdSchema.parse(id));
+      parent = id;
+    }
+    if (parent !== null) {
+      await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, parent]);
+    }
+    return { owner, sessionId: record.id, ids };
+  }
+
+  function contents(page: Awaited<ReturnType<SessionRepository['listActivePath']>>): readonly string[] {
+    return page.ok ? page.value.items.map((message) => message.content) : [];
+  }
+
+  it('최신 limit개를 루트→리프 순서로 돌려주고 nextBefore는 페이지 첫 메시지의 ID다', async () => {
+    const { owner, sessionId, ids } = await chainSession(12);
+
+    const page = await sessions.listActivePath(owner, sessionId, { limit: 5 });
+
+    expect(contents(page)).toEqual(['m8', 'm9', 'm10', 'm11', 'm12']);
+    expect(page.ok && page.value.nextBefore).toBe(ids[7]);
+  });
+
+  it('before 커서를 따라가면 빠짐·중복 없이 전체 경로를 복원하고 마지막 페이지의 nextBefore는 null이다', async () => {
+    const { owner, sessionId, ids } = await chainSession(12);
+    const pages: (readonly string[])[] = [];
+    let before: MessageId | undefined;
+
+    for (let guard = 0; guard < 10; guard += 1) {
+      const page = await sessions.listActivePath(owner, sessionId, { ...(before === undefined ? {} : { before }), limit: 5 });
+      pages.unshift(contents(page));
+      if (!page.ok || page.value.nextBefore === null) {
+        expect(page.ok && page.value.nextBefore).toBeNull();
+        break;
+      }
+      before = page.value.nextBefore;
+    }
+
+    expect(pages.map((page) => page.length)).toEqual([2, 5, 5]);
+    expect(pages.flat()).toEqual(ids.map((_id, index) => `m${String(index + 1)}`));
+  });
+
+  it('경로 길이가 limit과 같으면 nextBefore는 null이고, limit+1이면 다음 페이지에 1개가 남는다 (경계)', async () => {
+    const exact = await chainSession(5);
+    const over = await chainSession(6);
+
+    const exactPage = await sessions.listActivePath(exact.owner, exact.sessionId, { limit: 5 });
+    const overPage = await sessions.listActivePath(over.owner, over.sessionId, { limit: 5 });
+
+    expect(contents(exactPage)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    expect(exactPage.ok && exactPage.value.nextBefore).toBeNull();
+    expect(contents(overPage)).toEqual(['m2', 'm3', 'm4', 'm5', 'm6']);
+    expect(overPage.ok && overPage.value.nextBefore).toBe(over.ids[1]);
+    const rest = await sessions.listActivePath(over.owner, over.sessionId, { before: at(over.ids, 1), limit: 5 });
+    expect(contents(rest)).toEqual(['m1']);
+    expect(rest.ok && rest.value.nextBefore).toBeNull();
+  });
+
+  it('limit 1도 한 개씩 돌려준다', async () => {
+    const { owner, sessionId, ids } = await chainSession(3);
+
+    const page = await sessions.listActivePath(owner, sessionId, { limit: 1 });
+
+    expect(contents(page)).toEqual(['m3']);
+    expect(page.ok && page.value.nextBefore).toBe(ids[2]);
+  });
+
+  it('before가 루트이면 빈 페이지이고 nextBefore도 null이다', async () => {
+    const { owner, sessionId, ids } = await chainSession(3);
+
+    const page = await sessions.listActivePath(owner, sessionId, { before: at(ids, 0), limit: 5 });
+
+    expect(page).toEqual({ ok: true, value: { items: [], nextBefore: null } });
+  });
+
+  it('before가 리프 자신이어도 활성 경로 위이므로 그 앞의 메시지를 돌려준다', async () => {
+    const { owner, sessionId } = await chainSession(3);
+    const leaf = (await sessions.listActivePath(owner, sessionId, { limit: 1 }));
+    const leafId = leaf.ok ? leaf.value.items[0]?.id : undefined;
+
+    const page = await sessions.listActivePath(owner, sessionId, { before: MessageIdSchema.parse(leafId), limit: 5 });
+
+    expect(contents(page)).toEqual(['m1', 'm2']);
+  });
+
+  it('활성 경로 밖(형제 가지, 다른 세션, 없는 ID)의 before는 before_not_on_path다', async () => {
+    const { owner, sessionId, ids } = await chainSession(4);
+    // m2의 다른 자식(형제 가지)과 그 자식
+    const branch = await insertMessage(pool(), sessionId, { parentId: at(ids, 1), role: 'user', content: '다른 가지' });
+    const branchChild = await insertMessage(pool(), sessionId, { parentId: branch, role: 'assistant', content: '다른 가지의 자식' });
+    const foreign = await chainSession(2);
+    const notOnPath = { ok: false, error: { kind: 'before_not_on_path' } };
+
+    for (const before of [branch, branchChild, at(foreign.ids, 0), randomUUID()]) {
+      expect(await sessions.listActivePath(owner, sessionId, { before: MessageIdSchema.parse(before), limit: 5 }), before).toEqual(notOnPath);
+    }
+  });
+
+  it('활성 리프가 없으면 빈 페이지이고, before를 주면 before_not_on_path다', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const orphan = await insertMessage(pool(), record.id);
+
+    expect(await sessions.listActivePath(owner, record.id, { limit: 5 })).toEqual({ ok: true, value: { items: [], nextBefore: null } });
+    expect(await sessions.listActivePath(owner, record.id, { before: MessageIdSchema.parse(orphan), limit: 5 })).toEqual({
+      ok: false,
+      error: { kind: 'before_not_on_path' },
+    });
+  });
+
+  it('손상된 순환 데이터에서도 before 위치 확인이 끝나고(무한 반복 없음) 경로 밖 before는 거부한다', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const a = await insertMessage(pool(), record.id, { parentId: null, role: 'user', content: 'a' });
+    const b = await insertMessage(pool(), record.id, { parentId: a, role: 'assistant', content: 'b' });
+    const c = await insertMessage(pool(), record.id, { parentId: b, role: 'user', content: 'c' });
+    await pool().query('UPDATE messages SET parent_id = $2 WHERE id = $1', [a, c]);
+    const stray = await insertMessage(pool(), record.id, { parentId: null, role: 'user', content: '경로 밖' });
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, c]);
+
+    const rejected = await sessions.listActivePath(owner, record.id, { before: MessageIdSchema.parse(stray), limit: 5 });
+    const accepted = await sessions.listActivePath(owner, record.id, { before: MessageIdSchema.parse(a), limit: 5 });
+
+    expect(rejected).toEqual({ ok: false, error: { kind: 'before_not_on_path' } });
+    expect(accepted.ok).toBe(true);
+    // 순환이어도 각 메시지는 한 번씩만 나온다
+    expect(new Set(contents(accepted)).size).toBe(contents(accepted).length);
+  });
+
+  it('없는/삭제된/다른 소유자의 대화는 before와 무관하게 not_found다', async () => {
+    const { owner, sessionId, ids } = await chainSession(2);
+    const other = await newOwner('example-other');
+    const gone = await chainSession(2);
+    await sessions.remove(gone.owner, gone.sessionId);
+    const notFound = { ok: false, error: { kind: 'not_found' } };
+
+    expect(await sessions.listActivePath(other, sessionId, { limit: 5 })).toEqual(notFound);
+    expect(await sessions.listActivePath(other, sessionId, { before: at(ids, 1), limit: 5 })).toEqual(notFound);
+    expect(await sessions.listActivePath(gone.owner, gone.sessionId, { limit: 5 })).toEqual(notFound);
+    expect(await sessions.listActivePath(owner, randomSessionId(), { limit: 5 })).toEqual(notFound);
+  });
+
+  it('메시지 레코드에 finishReason/errorCode가 실린다 (완료/실패/생성 중)', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const user = await insertMessage(pool(), record.id, { role: 'user', content: '질문' });
+    const done = await insertMessage(pool(), record.id, { parentId: user, role: 'assistant', content: '응답' });
+    await pool().query("UPDATE messages SET finish_reason = 'length' WHERE id = $1", [done]);
+    const failed = await insertMessage(pool(), record.id, { parentId: done, role: 'assistant', status: 'failed', content: '부분' });
+    await pool().query("UPDATE messages SET error_code = 'timeout' WHERE id = $1", [failed]);
+    const streaming = await insertMessage(pool(), record.id, { parentId: failed, role: 'assistant', status: 'streaming' });
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, streaming]);
+
+    const page = await sessions.listActivePath(owner, record.id, { limit: 10 });
+
+    expect(page.ok && page.value.items.map((message) => [message.status, message.finishReason, message.errorCode])).toEqual([
+      ['complete', null, null],
+      ['complete', 'length', null],
+      ['failed', null, 'timeout'],
+      ['streaming', null, null],
+    ]);
+  });
+
+  describe('SQL (워크로드 한도)', () => {
+    function recordingSessions(statements: string[]): SessionRepository {
+      return createSessionRepository(
+        drizzle({
+          client: pool(),
+          schema,
+          logger: {
+            logQuery: (query: string): void => {
+              statements.push(query);
+            },
+          },
+        }),
+      );
+    }
+
+    it('before 없이 읽으면 count(*) 없이 limit 깊이까지만 올라가는 한 번의 재귀 쿼리다', async () => {
+      const { owner, sessionId } = await chainSession(8);
+      const statements: string[] = [];
+
+      await recordingSessions(statements).listActivePath(owner, sessionId, { limit: 3 });
+
+      const recursive = statements.filter((statement) => /with recursive/i.test(statement));
+      expect(recursive).toHaveLength(1);
+      expect(recursive[0]).not.toMatch(/count\(\*\)/i);
+      expect(recursive[0]).toMatch(/depth\s*<\s*\$/i);
+    });
+
+    it('before가 있으면 위치 확인용 좁은 재귀 쿼리(count(*) 순환 보호)가 추가된다', async () => {
+      const { owner, sessionId, ids } = await chainSession(8);
+      const statements: string[] = [];
+
+      await recordingSessions(statements).listActivePath(owner, sessionId, { before: at(ids, 5), limit: 3 });
+
+      const recursive = statements.filter((statement) => /with recursive/i.test(statement));
+      expect(recursive).toHaveLength(2);
+      expect(recursive.filter((statement) => /count\(\*\)/i.test(statement))).toHaveLength(1);
+    });
+
+    it('읽기 전용 REPEATABLE READ 트랜잭션 안에서 실행된다', async () => {
+      const { owner, sessionId } = await chainSession(3);
+      const statements: string[] = [];
+
+      await recordingSessions(statements).listActivePath(owner, sessionId, { limit: 3 });
+
+      const begin = statements.find((statement) => /^begin/i.test(statement));
+      expect(begin).toMatch(/repeatable read/i);
+      expect(begin).toMatch(/read only/i);
+    });
   });
 });
 
@@ -1803,6 +2114,40 @@ describe('getChatContextSource (M1 I5)', () => {
     postHistoryInstructions: '버전 1 후행 지시',
     lang: 'ja',
   } as const satisfies Partial<CharacterContent>;
+
+  it('activeLeafId는 활성 경로의 마지막 메시지 ID이고, 리프가 없으면 null이다 (I6)', async () => {
+    const owner = await newOwner();
+    const withGreeting = await mkSession(owner, await mkCharacter(owner, '인사 있음', { greeting: '인사' }));
+    const withoutGreeting = await mkSession(owner, await mkCharacter(owner, '인사 없음', { greeting: '' }));
+
+    const first = await okSource(owner, withGreeting.id);
+    const second = await okSource(owner, withoutGreeting.id);
+
+    expect(first.activeLeafId).toBe((await sessionRow(withGreeting.id)).active_leaf_id);
+    expect(first.activeLeafId).toBe(first.activePath.at(-1)?.id);
+    expect(second.activeLeafId).toBeNull();
+    expect(second.activePath).toEqual([]);
+  });
+
+  it('activePath 레코드에 finishReason/errorCode가 실린다', async () => {
+    const owner = await newOwner();
+    const record = await mkSession(owner, await mkCharacter(owner, '예시 캐릭터', { greeting: '' }));
+    const user = await insertMessage(pool(), record.id, { role: 'user', content: '질문' });
+    const done = await insertMessage(pool(), record.id, { parentId: user, role: 'assistant', content: '응답' });
+    await pool().query("UPDATE messages SET finish_reason = 'stop' WHERE id = $1", [done]);
+    const failed = await insertMessage(pool(), record.id, { parentId: done, role: 'assistant', status: 'failed' });
+    await pool().query("UPDATE messages SET error_code = 'ollama_unavailable' WHERE id = $1", [failed]);
+    await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, failed]);
+
+    const value = await okSource(owner, record.id);
+
+    expect(value.activePath.map((message) => [message.status, message.finishReason, message.errorCode])).toEqual([
+      ['complete', null, null],
+      ['complete', 'stop', null],
+      ['failed', null, 'ollama_unavailable'],
+    ]);
+    expect(value.activeLeafId).toBe(failed);
+  });
 
   it('고정된 버전의 전체 텍스트와 식별 정보를 돌려준다', async () => {
     const owner = await newOwner();
@@ -1937,7 +2282,7 @@ describe('getChatContextSource (M1 I5)', () => {
     await pool().query('UPDATE chat_sessions SET active_leaf_id = $2 WHERE id = $1', [record.id, user2]);
 
     const value = await okSource(owner, record.id);
-    const listed = await sessions.listActivePath(owner, record.id);
+    const listed = await listPath(owner, record.id);
 
     expect(listed.ok).toBe(true);
     expect(value.activePath).toEqual(listed.ok ? listed.value : []);

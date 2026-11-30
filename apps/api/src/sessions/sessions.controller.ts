@@ -16,7 +16,7 @@ import type {
   SessionListQueryInput,
   SessionListResponse,
   SessionMessageListResponse,
-  SessionMessagesQuery,
+  SessionMessagesQueryInput,
   UpdateSessionInput,
 } from '@lcc/shared';
 
@@ -66,14 +66,14 @@ export class SessionsController {
     await this.sessions.remove(id);
   }
 
-  // 활성 경로 (루트부터 시간 순). ?before=/?limit=은 I6용으로 예약되어 지금은 400.
-  // 쿼리는 검증만 하고 쓰지 않는다 (빈 strictObject: 어떤 키든 400)
+  // 활성 경로의 최신 페이지 (페이지 안에서는 루트 쪽부터 시간 순). ?before=&limit= (기본 50, 최대 200).
+  // 알 수 없는 쿼리 키는 400. 쿼리와 :id가 둘 다 틀렸을 때 어느 쪽이 보고되는지는 계약이 아니다
   @Get(':id/messages')
   @ZodResponse(SessionMessageListResponseSchema)
   async listMessages(
-    @Query(new ZodValidationPipe(SessionMessagesQuerySchema)) _query: SessionMessagesQuery,
+    @Query(new ZodValidationPipe(SessionMessagesQuerySchema)) query: SessionMessagesQueryInput,
     @Param('id', new ZodValidationPipe(SessionIdSchema)) id: SessionId,
   ): Promise<SessionMessageListResponse> {
-    return this.sessions.listMessages(id);
+    return this.sessions.listMessages(id, query);
   }
 }

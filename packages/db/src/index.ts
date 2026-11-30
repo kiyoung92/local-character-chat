@@ -8,6 +8,16 @@ export type { Database, DbClient, DbClientOptions, DbSchema } from './client.js'
 export { MIGRATIONS_FOLDER, runMigrations } from './migrate.js';
 export { LOCAL_USER_DISPLAY_NAME, seedLocalUser } from './seed.js';
 export { createCharacterRepository } from './repositories/characters.js';
+export { createChatRepository } from './repositories/chat.js';
+export type {
+  ChatRepository,
+  CompleteGenerationData,
+  FailGenerationData,
+  IdempotencyRecord,
+  SendMessageData,
+  SendMessageOutcome,
+  SentMessageIds,
+} from './repositories/chat.js';
 export type {
   CharacterNotFound,
   CharacterPublishError,
@@ -38,7 +48,10 @@ export type {
   SessionCharacterRefRecord,
   SessionCharacterVersionRefRecord,
   SessionCreateError,
+  MessageNotOnActivePath,
   SessionListOptions,
+  SessionMessagePage,
+  SessionMessagePageOptions,
   SessionMessageRecord,
   SessionNotFound,
   SessionPersonaRefRecord,

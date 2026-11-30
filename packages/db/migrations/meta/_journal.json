@@ -29,6 +29,13 @@
       "when": 1795929246152,
       "tag": "0003_personas_soft_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796019662359,
+      "tag": "0004_chat_streaming",
+      "breakpoints": true
     }
   ]
 }
