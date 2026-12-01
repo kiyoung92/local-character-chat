@@ -13,6 +13,7 @@ import {
   SessionListQuerySchema,
   SessionListResponseSchema,
   SessionMessageListResponseSchema,
+  SessionMessageSchema,
   SessionMessagesQuerySchema,
   SessionSchema,
   SessionSummarySchema,
@@ -401,17 +402,19 @@ describe('응답 스키마', () => {
       content: '{{char}} 안녕',
       status: 'complete',
       modelProfileId: null,
+      finishReason: null,
+      errorCode: null,
       createdAt: now,
       editedAt: null,
     };
     expect(SessionMessageListResponseSchema.safeParse({ items: [message], nextBefore: null }).success).toBe(true);
-    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, role: 'bot' }] }).success).toBe(false);
-    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, status: 'done' }] }).success).toBe(false);
-    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, parentId: 'x' }] }).success).toBe(false);
-    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, editedAt: now }] }).success).toBe(true);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, role: 'bot' }], nextBefore: null }).success).toBe(false);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, status: 'done' }], nextBefore: null }).success).toBe(false);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, parentId: 'x' }], nextBefore: null }).success).toBe(false);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [{ ...message, editedAt: now }], nextBefore: null }).success).toBe(true);
   });
 
-  it('SessionMessage는 finishReason/errorCode를 검증한다 (누락 시 null, I6a 이전 응답 호환)', () => {
+  it('SessionMessage는 finishReason/errorCode를 검증한다 (CR-2: 누락은 거부, null은 허용)', () => {
     const message = {
       id: uuidv7(),
       parentId: null,
@@ -419,10 +422,12 @@ describe('응답 스키마', () => {
       content: '응답',
       status: 'complete',
       modelProfileId: 'qwen3-8b',
+      finishReason: null,
+      errorCode: null,
       createdAt: now,
       editedAt: null,
     };
-    const parsed = SessionMessageListResponseSchema.parse({ items: [message] });
+    const parsed = SessionMessageListResponseSchema.parse({ items: [message], nextBefore: null });
     expect(parsed.items[0]).toMatchObject({ finishReason: null, errorCode: null });
     expect(parsed.nextBefore).toBeNull();
 
@@ -433,6 +438,35 @@ describe('응답 스키마', () => {
     expect(full({ status: 'failed', errorCode: 'timeout' })).toBe(true);
     expect(full({ finishReason: 'cancelled' })).toBe(false);
     expect(full({ errorCode: 'unknown' })).toBe(false);
+  });
+
+  it('CR-2: finishReason/errorCode/nextBefore가 누락된 응답은 null로 채우지 않고 거부한다', () => {
+    const complete = {
+      id: uuidv7(),
+      parentId: null,
+      role: 'assistant',
+      content: '응답',
+      status: 'complete',
+      modelProfileId: 'qwen3-8b',
+      finishReason: null,
+      errorCode: null,
+      createdAt: now,
+      editedAt: null,
+    };
+    expect(SessionMessageListResponseSchema.safeParse({ items: [complete], nextBefore: null }).success).toBe(true);
+
+    const without = (key: string): Record<string, unknown> => Object.fromEntries(Object.entries(complete).filter(([name]) => name !== key));
+    const withoutFinishReason = without('finishReason');
+    const withoutErrorCode = without('errorCode');
+    expect(SessionMessageSchema.safeParse(withoutFinishReason).success).toBe(false);
+    expect(SessionMessageSchema.safeParse(withoutErrorCode).success).toBe(false);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [withoutFinishReason], nextBefore: null }).success).toBe(false);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [withoutErrorCode], nextBefore: null }).success).toBe(false);
+    // nextBefore 누락
+    expect(SessionMessageListResponseSchema.safeParse({ items: [complete] }).success).toBe(false);
+    expect(SessionMessageListResponseSchema.safeParse({ items: [] }).success).toBe(false);
+    // undefined도 누락과 같다
+    expect(SessionMessageSchema.safeParse({ ...complete, finishReason: undefined }).success).toBe(false);
   });
 
   it('nextBefore는 메시지 ID 또는 null이다', () => {

@@ -44,8 +44,8 @@
 | M1 PR3 (I3) 캐릭터 CRUD + 버전 발행 + 편집기 (`/api/characters`, 토큰 추정, 홈 그리드, 편집·상세·삭제 UI) | 완료 (병합됨, 이슈 #7 / PR #8) | [기록](features/2026-11-29-m1-character-crud.md) |
 | M1 PR4 (I4) 세션·모델 선택 (`/api/sessions`, `/api/models`, 새 대화 대화상자, 대화 화면, 홈 "최근 대화") | 완료 (병합됨, 이슈 #9 / PR #10) | [기록](features/2026-11-29-m1-sessions-models.md) |
 | M1 PR5 (I5) 컨텍스트 빌더 (`apps/api/src/chat-context`, 플랫폼 템플릿 ko/en/ja, 예산·제외, `getChatContextSource` 읽기 경로, 활성 경로 CTE 개선) | 완료 (병합됨, 이슈 #11 / PR #12) | [기록](features/2026-11-30-m1-context-builder.md) |
-| M1 PR6a (I6a) 채팅 스트리밍 백엔드·계약 (`POST /api/sessions/:id/messages`, `GET /api/generations/:id/stream`, Ollama `/api/chat` 어댑터, 마이그레이션 `0004`, 메시지 목록 페이지네이션) | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-30-m1-chat-streaming-api.md) |
-| M1 PR6b (I6b) 채팅 스트리밍 웹 UI (입력창, 스트리밍 표시, 오류·제외 안내, 이전 메시지 더 보기) | 계획 | [기록](features/2026-11-30-m1-chat-streaming-api.md) |
+| M1 PR6a (I6a) 채팅 스트리밍 백엔드·계약 (`POST /api/sessions/:id/messages`, `GET /api/generations/:id/stream`, Ollama `/api/chat` 어댑터, 마이그레이션 `0004`, 메시지 목록 페이지네이션) | 완료 (병합됨, 이슈 #13 / PR #14) | [기록](features/2026-11-30-m1-chat-streaming-api.md) |
+| M1 PR6b (I6b) 채팅 스트리밍 웹 UI (입력창, 스트리밍 표시, 오류·제외 안내, 이전 메시지 더 보기, 미설치 모델 비활성화) | 검증 완료 (PR 게시 대기) | [기록](features/2026-11-30-m1-chat-streaming-web.md) |
 | M2 분기 (재생성·수정·분기 전환) | 계획 | [데이터 모델](DATA_MODEL.md) |
 | M3 이벤트 (outbox, Kafka, retry/DLQ, TraceWriter, 디버그 패널) | 계획 | [이벤트](design/EVENT_ARCHITECTURE.md) |
 | M4 기억 (청크, 계층 요약, 사실 추출, 하이브리드 검색, GPU 스케줄러) | 계획 | [기억 시스템](design/MEMORY_SYSTEM.md) |
@@ -91,7 +91,7 @@
 
 ### M1 I6 소유자 결정 (2026-11-30)
 
-I6(채팅 스트리밍)의 요구사항 분석에서 나온 질문에 소유자가 모두 권장안(A)으로 답했다. 구현·검증은 I6a(백엔드·계약), 웹 부분(DQ2~DQ5의 UI)은 I6b다. 설계 결정은 [ADR-035](DECISIONS.md), [ADR-036](DECISIONS.md), [ADR-037](DECISIONS.md).
+I6(채팅 스트리밍)의 요구사항 분석에서 나온 질문에 소유자가 모두 권장안(A)으로 답했다. 구현·검증은 I6a(백엔드·계약, 병합됨), 웹 부분(DQ2~DQ5의 UI)은 I6b(검증 완료·PR 게시 대기, [기록](features/2026-11-30-m1-chat-streaming-web.md))다. 설계 결정은 [ADR-035](DECISIONS.md), [ADR-036](DECISIONS.md), [ADR-037](DECISIONS.md).
 
 | 번호 | 영역 | 결정 |
 |---|---|---|

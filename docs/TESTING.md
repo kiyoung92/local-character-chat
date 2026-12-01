@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-30
 
-> M1 I6a(채팅 스트리밍 백엔드·계약) 기준 실제 구성이다. vitest 결과: **123 파일 / 3494 테스트 통과** (I6a 최종 `make test`, 2026-11-30, 건너뜀 없음, 286 s). 이전 기준: I6a 1회차 122 / 3458, I5 최종 105 / 2983, I5 1회차 104 / 2965, I4 3회차 100 / 2836, I4 1회차 100 / 2825, 2회차 100 / 2833, I3 3회차 88 / 2339, I3 2회차 88 / 2337, I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3·I4·I5·I6a 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3·I4에서 실행했고(I5와 I6a는 UI가 없어 QA 불필요, I6b에서 실행)(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`, `M1 대화·모델 선택`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
+> M1 I6b(채팅 스트리밍 웹 UI) 기준 실제 구성이다. vitest 결과: **131 파일 / 3719 테스트 통과** (I6b 최종 `make test`, 2026-11-30, 건너뜀 없음, 297 s, 웹 29 파일 / 827 테스트). 이전 기준: I6b 1회차 130 / 3686, I6a 최종 123 / 3494, I6a 1회차 122 / 3458, I5 최종 105 / 2983, I5 1회차 104 / 2965, I4 3회차 100 / 2836, I4 1회차 100 / 2825, 2회차 100 / 2833, I3 3회차 88 / 2339, I3 2회차 88 / 2337, I3 1회차 88 / 2303, I2 3회차 71 / 1617, I2 1회차 71 / 1587, 2회차 71 / 1598, M1 PR1 64 / 1229, GitHub 협업 설정 58 / 1141, 공개 저장소 전환 보강 58 / 1103, M0 보강 56 / 1006, M0 49 / 712. 테스트는 단위, 타입, testcontainers 통합, dist 스모크, 정적 인프라 검사를 포함한다. 아래 `패키지별 테스트 파일 수` 표의 파일 수는 M1 PR1 기준이며 I2·I3·I4·I5·I6a·I6b 신규 파일은 그 아래 목록에 따로 적었다. `make test`는 네트워크와 토크나이저 캐시 없이 통과한다. 브라우저 QA는 I2·I3·I4에서 실행했고(I5와 I6a는 UI가 없어 QA 불필요, I6b에서 실행)(아래 `M1 페르소나 설정`, `M1 캐릭터 편집기`, `M1 대화·모델 선택`, `M1 채팅 화면`), M0 보강에서는 재실행하지 않았다(UI 변경 없음). E2E와 eval은 아직 없다.
 
 ## 테스트 종류와 도구
 
@@ -13,7 +13,7 @@
 | 타입 | Vitest typecheck 모드, `expectTypeOf` | `<pkg>/test/**/*.test-d.ts` | `make test` | `packages/shared`, `packages/core`. 브랜드 ID 비할당성, envelope/health 타입, 포트 형태 |
 | 통합 | Vitest + `@testcontainers/postgresql`, `@testcontainers/kafka` (testcontainers 12.2.2) | `<pkg>/test/integration/**/*.int.test.ts` | `make test` | 실제 Postgres/Kafka 컨테이너. 실제 Ollama 대신 `OllamaStub` 사용. 컴포즈 스택은 사용하지 않음 |
 | dist 스모크 | 통합 테스트 안에서 `node apps/<app>/dist/main.js` spawn | `apps/api/test/integration/api-dist-smoke.int.test.ts`, `apps/worker/test/integration/worker-boot.int.test.ts` | `make test` | tsc 산출물의 데코레이터 메타데이터로 DI가 연결되는지, SIGTERM 시 종료 코드 0인지 확인 |
-| 웹 컴포넌트 | Vitest + jsdom + @testing-library/react | `apps/web/test/**/*.test.tsx` (및 `*.test.ts`) | `make test` | 앱 셸·라우팅(404, 딥링크), 홈, 상태 페이지(`/status`), 테마(토글, 인라인 스크립트, 다크 모드), API 클라이언트(`fetchJson`, `sendJson`, `sendNoContent`), `idParams`, 페르소나 설정(`settings-personas.test.tsx`) |
+| 웹 컴포넌트 | Vitest + jsdom + @testing-library/react | `apps/web/test/**/*.test.tsx` (및 `*.test.ts`) | `make test` | 채팅 화면(I6b: SSE 파서, 전송·스트리밍, 입력 키, 상태 렌더링, 페이지네이션), 앱 셸·라우팅(404, 딥링크), 홈, 상태 페이지(`/status`), 테마(토글, 인라인 스크립트, 다크 모드), API 클라이언트(`fetchJson`, `sendJson`, `sendNoContent`), `idParams`, 페르소나 설정(`settings-personas.test.tsx`) |
 | E2E | Playwright (M1 이후) | 미정 | `make e2e` (현재 플레이스홀더, 종료 코드 0) | |
 | eval | 자체 eval 하네스 | `eval/` | `make eval MODEL=qwen3-8b RERANK=off` (미구현) | 기억 회상, 리랭커 on/off 비교 (M4/M6) |
 
@@ -161,7 +161,34 @@ I6a에서 신규 파일 18개가 늘었다 (105 → 123 파일, 2983 → 3494 �
 
 **시간 측정 (AC21, 활성 경로 읽기 + 빌드의 p95, 3회 워밍업 뒤 25회)**: [기능 기록](features/2026-11-30-m1-chat-streaming-api.md#ac21-측정)에 표가 있다. 가장 큰 p95는 69 ms(실제 토크나이저, 10,000개)로 200 ms 임계값보다 작다. 테스트는 5초 상한만 단언하고 수치는 `console.info`(`AC21 [...]`)로 출력하며 200 ms를 넘으면 경고만 한다. 페이지네이션 10,000개 사슬 테스트는 각 쪽 3000 ms 미만을 단언한다.
 
-**알려진 공백**: 느린 SSE 독자의 실제 소켓 배압(`writeWithBackpressure`는 가짜 writable로만 검증), 퇴거 뒤 404와 다른 소유자 격리의 종단 간(버퍼 수준만, 60초 대기가 필요), DB가 죽은 상태의 전체 앱 부팅 스윕(러너 수준만), 다중 인스턴스(단일 인스턴스 가정), 웹 AC22~AC36(I6b).
+**알려진 공백**: 느린 SSE 독자의 실제 소켓 배압(`writeWithBackpressure`는 가짜 writable로만 검증), 퇴거 뒤 404와 다른 소유자 격리의 종단 간(버퍼 수준만, 60초 대기가 필요), DB가 죽은 상태의 전체 앱 부팅 스윕(러너 수준만), 다중 인스턴스(단일 인스턴스 가정), 웹 AC22~AC36은 I6b에서 다룬다 (위 "M1 I6b에서 추가된 테스트").
+
+### M1 I6b에서 추가된 테스트 (2026-11-30)
+
+I6b에서 웹 테스트가 늘었다 (123 → 131 파일, 3494 → 3719 테스트). 1회차 130 / 3686(웹 28 파일 / 794), 수정 반영 후 최종 131 / 3719(웹 29 파일 / 827). 건너뜀 없음. 프로덕션 결함은 발견되지 않았다.
+
+**신규 테스트 파일 (`apps/web/test`)**
+
+| 위치 | 내용 |
+|---|---|
+| `sse.test.ts` (34) | SSE 파서: CRLF/LF/CR(청크 사이 분할 포함), UTF-8 바이트 분할, 주석·`retry`·알 수 없는 필드 무시, 여러 줄 `data`, 종료되지 않은 꼬리 버림, 중단·조기 종료 시 리더 취소 |
+| `chat-api.test.ts` (28) | `sendMessage`(헤더·본문 모양, 2xx 아님 → `ApiClientError`, 스키마 오류), `openGenerationStream`(알 수 없는 이벤트 건너뜀, 잘못된 JSON·스키마 불일치, 읽기 실패, 중단) |
+| `composer-keys.test.ts` (10 + 8) | `shouldSubmit`(Enter, Shift+Enter, `isComposing`, `keyCode 229`, 터치 포인터, `matchMedia` 없음), `legacyKeyCode`(숫자는 그대로, 숫자가 아니면 0) |
+| `message-bubble.test.tsx` (25) | 상태별 렌더링(complete, streaming, failed 5개 코드, cancelled, blocked), D13 안내, 길이 안내, `MESSAGE_STATUSES` 전체와 5개 고정 |
+| `chat-composer.test.tsx` (40) | 입력창·`aria-disabled`, 한 번만 전송과 멱등 키 재사용 규칙, 전송 응답 오류(409/422/400/404), 클라이언트 검증, 미설치 모델 차단, 키 입력 |
+| `chat-streaming.test.tsx` (35) | 전송 직후·토큰 진행, 스트리밍 중 보내기 비활성, D13 안내, 완료 안내·포커스, 실패·종료 이벤트, 새로고침 뒤 붙기(2회 실패 포기 포함), 자동 스크롤 |
+| `session-messages-paging.test.tsx` (12) | 최신 50개, `?before=` 요청, 더 보기 버튼, 새로 읽기 뒤 중복 없음, 스크롤 앵커, 실패 알림 |
+| `chat-round1.test.tsx` (25) | 리뷰 1라운드 회귀: StrictMode 단일 스트림(CR-7), 더 보기와 새로 읽기 경쟁(CR-1), 완료 재낭독·409 경고 정리(CR-2), 마지막 페이지 포커스·"대화의 처음입니다"(CR-3), POST 중 언마운트(CR-4), 붙은 뒤 POST 응답(CR-5), 포기 뒤 전송 허용·409 리셋(CR-6) |
+
+**기존 파일 변경 (의도된 계약 변경)**: `support.tsx`(`makeSessionMessage`가 `finishReason: null`/`errorCode: null`, 메시지 스텁이 I6a 계약의 `before`/`limit`/`nextBefore`를 따르고 모르는 `before`는 404), `session-page.test.tsx`(전송 불가 문구 대신 입력창 단언, 제목 입력 질의는 이름 `'대화 제목'`, 목록 이름 `'메시지 목록'`, 모델 상태는 `modelStatus()` 헬퍼로: 페이지에 둘째 polite 영역이 생김), `client.test.ts`(`sendJson` `headers` 옵션, `openEventStream`), `packages/shared/test/sessions.test.ts`(누락 시 null 기본값 테스트를 **누락 거부** 테스트로 교체).
+
+**새 테스트 도구**
+
+- **`apps/web/test/chat-support.tsx`** (테스트 파일 아님): SSE 프레임 만들기, 제어 가능한 스트림(`ReadableStream`으로 프레임을 원하는 시점·바이트 경계에서 밀어 넣고 닫기·오류 내기), 가짜 전송·스트림 백엔드, `openChat`(`strictMode`, `seed` 옵션), 스크롤 지표 스텁, `latestPageResponse`/`isLatestPageRequest`.
+- **`renderAppAt`** (`support.tsx`): 세 번째 인수 `{ strictMode, seed }`. `strictMode`는 `StrictMode`로 감싸 이중 마운트를 재현하고, `seed`는 렌더 직전에 쿼리 캐시를 채운다 (마운트 시점에 이미 스트리밍 리프가 있는 경우).
+- jsdom에는 `matchMedia`가 없다: 터치 시험은 `window.matchMedia`를 `(pointer: coarse)` 일치로 스텁한다. IME는 `keyDown`에 `isComposing: true` 또는 `keyCode: 229`.
+
+**알려진 공백**: axe, 375px 레이아웃, 개발 서버 프록시 경유 실제 SSE는 브라우저 QA 전용이다 (저장소에 axe 의존성 없음, 추가하지 않음). 실제 IME·터치 기기, 새로 읽기 실패 뒤 합성 사용자 말풍선 유지(알려진 트레이드오프)는 단언하지 않았다. 변이 검사에서 효과가 관찰되지 않아 미검출인 두 건: `loadOlder`의 `isFetching` 가드(버튼 `aria-disabled` 가드 뒤에 있어 프로그램 호출로만 도달), CR-5의 `runId` 재사용(방어 코드).
 
 ### 정적 인프라 테스트 (M0 보강)
 
@@ -254,9 +281,24 @@ I3 QA에서 브라우저로 확인하지 못한 항목: 삭제 대화상자의 "
 9. **접근성·반응형**: axe 위반 0 (라이트·다크), 콘솔 오류 없음, 375px에서 가로 스크롤 없음, 키보드만으로 전체 흐름.
 10. **API 직접 확인(`curl`, `Origin` 필요)**: `PATCH /api/sessions/<id>`에 `{"personaId": null}`·`{"rerankMode": "on"}`는 400, `GET /api/sessions/<id>/messages?before=x`는 400, 존재하지 않는 `modelProfileId`는 400.
 
+### M1 채팅 화면 (M1 I6b, 재사용 가능)
+
+사전 조건: `make dev`(api + web + Postgres, `make migrate && make seed` 완료, **마이그레이션 `0004` 적용**), 캐릭터 하나와 Ollama에 설치된 채팅 모델. 개발 서버 `http://127.0.0.1:5173`(프록시 경유)로 확인한다. 값은 예시이며 실제 대화 내용을 기록에 남기지 않는다.
+
+1. **기본 전송과 스트리밍 (S1, AC22~AC27)**: "메시지" 입력창과 "보내기" 확인(빈 입력이면 `aria-disabled`). 전송하면 입력창이 비워지고 사용자 말풍선과 "응답을 생성하는 중…" 조수 말풍선(`aria-busy`)이 나온다. 개발 서버 프록시 경유로 **중간 상태 2개 이상**이 보이는지, 완료 시 "응답이 완료되었습니다" 안내가 한 번, 포커스가 입력창에 남는지, 새로고침 뒤 내용이 같은지 확인한다.
+2. **스트리밍 중 (AC25, AC32)**: 보내기가 `aria-disabled`이고 사유("응답이 끝날 때까지 기다려 주세요.")가 연결되며 입력창은 편집 가능. 바닥에 있을 때만 자동 스크롤, 위로 올리면 따라가지 않는다.
+3. **새로고침 중 재연결 (S9, AC30)**: 응답 도중 새로고침 → 같은 응답에 다시 붙어 중복 없이 전체 텍스트가 나온다. 새로고침 뒤에는 D13 안내가 없다.
+4. **다른 탭에서 전송 (S3, AC29)**: 탭 A가 스트리밍 중일 때 탭 B에서 전송 → 409 문구 "다른 창에서 응답을 만들고 있습니다. 완료된 뒤 다시 보내 주세요.", 입력은 유지, 진행 중인 응답에 붙는다. 완료되면 경고가 사라지고 안내가 낭독된다 (F1 회귀).
+5. **D13 안내 (S4, AC26)**: 긴 기록으로 제외가 생기면 그 응답 말풍선에만 "오래된 대화 일부가 문맥에서 제외되었습니다"(`role="status"`). 다음 전송 뒤에는 사라진다.
+6. **실패 (S6, AC28)**: Ollama 중지 후 전송 → 사용자 말풍선은 남고 실패 말풍선(코드별 한국어 문구, 부분 텍스트)이 나오며 다음 전송이 가능하다. 미설치 모델이면 보내기가 비활성화되고 `ollama pull` 안내가 나온다 (S7, AC33).
+7. **이전 메시지 더 보기 (S12, AC31)**: 50개 넘는 대화에서 버튼이 50개씩 불러오고 스크롤 위치를 유지한다. 마지막 페이지에서 버튼이 "대화의 처음입니다"로 바뀌고 포커스가 `body`가 아니라 새로 읽은 가장 오래된 메시지에 있다 (F2 회귀).
+8. **키 입력 (AC34)**: Enter 전송, Shift+Enter 줄바꿈. 한글 IME 조합 중 Enter는 전송하지 않는다 (**실제 IME·터치는 아직 미검증**).
+9. **접근성·반응형 (S13, AC36)**: 375px·1280px에서 가로 스크롤 없음, 키보드만으로 전체 흐름, axe 위반 0 (라이트·다크, 스트리밍 중과 "대화의 처음입니다" 상태 포함), 콘솔 오류 없음.
+10. **수치 기록**: 연속 전송 두 번의 `prompt_eval_count`·`prompt_eval_cached_count`는 숫자만 기록한다 (프롬프트 본문은 남기지 않는다). I6b QA 결과: `prompt_eval_count`는 캐시된 토큰을 포함, 실제/추정 비율(`prompt_eval_count` ÷ 추정치) 0.88~0.99, 즉 추정치가 실제보다 1~12% 많다, 약 14.7k 토큰 프롬프트의 첫 토큰이 약 101 s.
+
 ### 후보 (M1 이후)
 
-스트리밍 채팅(I6b, 실제 Ollama로 중간 상태 2개 이상 관찰, 개발 서버 프록시 경유, `prompt_eval_count`·`prompt_eval_cached_count`는 숫자만 기록) → 취소/재개 → 재생성/분기 전환 → 아바타 생성.
+~~스트리밍 채팅(I6b)~~ 구현됨 (위 "M1 채팅 화면") → 취소/재개(I7, 중지 버튼·`cancelled` 렌더링의 브라우저 확인 포함) → 재생성/분기 전환 → 아바타 생성.
 
 ## 테스트 계정
 

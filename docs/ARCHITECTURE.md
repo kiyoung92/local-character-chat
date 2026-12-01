@@ -2,7 +2,7 @@
 
 최종 수정: 2026-11-30
 
-> **M1 I6a(2026-11-30)**: 채팅 스트리밍 백엔드(`POST` 전송, SSE 구독, 인메모리 버퍼·러너)가 구현되었다 (아래 "채팅 1턴 흐름"). 웹 UI는 I6b다.
+> **M1 I6a(2026-11-30)**: 채팅 스트리밍 백엔드(`POST` 전송, SSE 구독, 인메모리 버퍼·러너)가 구현되었다 (아래 "채팅 1턴 흐름"). 웹 UI는 I6b(검증 완료)이며 아래 "웹 채팅 클라이언트"에 있다.
 >
 > M0(2026-11-29)에서 구현된 부분: 모노레포·패키지 구조, 인프라(compose), DB 스키마·마이그레이션, 설정 로더, api(`GET /api/health`), worker 골격, web 상태 페이지(M1 PR1에서 `/status` 라우트로 이동, 앱 셸·라우터 추가), 포트 인터페이스와 Fake. 그 외(채팅 흐름, GPU 스케줄러, 안전 정책, 이벤트 소비 등)는 **합의된 설계이며 아직 구현되지 않았다**. 각 절에 구현 여부를 표기한다.
 
@@ -81,7 +81,7 @@ ESLint `no-restricted-imports`로 강제한다. `shared`·`core`는 `node:*`, `@
 
 ## 요청 및 데이터 흐름
 
-### 채팅 1턴 흐름 (M1 I6a 구현됨, 웹 UI는 I6b)
+### 채팅 1턴 흐름 (M1 I6a 구현됨, 웹 UI는 I6b 구현됨)
 
 **생성은 `POST`에서 시작한다.** `GET /api/generations/:id/stream`은 이미 시작된 생성의 인메모리 버퍼를 구독만 한다 ([ADR-035](DECISIONS.md)). 이전 문서의 "`GET /stream`에서 생성 시작" 서술은 대체되었다.
 
@@ -126,7 +126,31 @@ M1(I6a)의 실제 단계:
 - **단일 인스턴스 가정**: 버퍼·레지스트리·부팅 스윕이 프로세스 로컬이다. api를 둘 이상 같은 DB에 띄우면 스트림이 404가 되고 부팅 스윕이 다른 프로세스의 살아 있는 행을 `interrupted`로 바꾼다. 프로덕션 대체는 Redis Streams(`GenerationBuffer` 포트)다.
 - **부팅 스윕**: `onApplicationBootstrap`(listen 전)에서 `status='streaming'`인 모든 행을 `failed`/`interrupted`로 바꾼다. DB 오류는 치명적이지 않고(경고 로그 한 줄) 다음 전송 트랜잭션의 정리가 보완한다. 토큰은 메모리에만 있으므로 충돌 시 부분 응답은 사라진다 (M1에서 수용).
 - **종료 동작**: `beforeApplicationShutdown`에서 새 전송·구독을 503 `SERVICE_UNAVAILABLE`로 거부하고(`shuttingDown` 플래그), 실행 중인 생성을 `interrupted`로 중단·저장(최대 3초 대기)한 뒤 열린 SSE 응답을 끝내 `app.close()`가 멈추지 않게 한다. 종료 중 503은 내부 오류 로그를 남기지 않는다. 읽지 않고 버티는 SSE 클라이언트가 있어도 5초 안에 종료되는지 통합 테스트가 확인한다.
-- SSE는 Fastify 라우팅을 거치므로 Host 허용 목록(421)이 적용된다. 안전한 메서드라 변경 요청 가드는 없고 CORS 헤더도 없다. Vite 프록시는 `X-Accel-Buffering: no`와 압축 없음으로 토큰을 그대로 흘린다 (I6b QA가 개발 서버 경유로 확인).
+- SSE는 Fastify 라우팅을 거치므로 Host 허용 목록(421)이 적용된다. 안전한 메서드라 변경 요청 가드는 없고 CORS 헤더도 없다. Vite 프록시는 `X-Accel-Buffering: no`와 압축 없음으로 토큰을 그대로 흘린다 (I6b QA가 개발 서버 경유로 확인: 실제 Ollama에서 중간 상태 2개 이상이 보임).
+
+### 웹 채팅 클라이언트 (M1 I6b)
+
+`apps/web/src/features/sessions/chat`가 위 흐름의 클라이언트 쪽을 구현한다 ([기능 기록](features/2026-11-30-m1-chat-streaming-web.md)). 새 서버 엔드포인트는 없다.
+
+```mermaid
+sequenceDiagram
+  participant U as 사용자
+  participant W as useChatController
+  participant A as api
+  U->>W: 보내기 (Enter 또는 버튼)
+  W->>A: POST /api/sessions/:id/messages (Idempotency-Key)
+  A-->>W: 202 또는 200 { generationId, userMessageId, assistantMessageId }
+  W->>A: GET /api/generations/:id/stream (fetch, Accept: text/event-stream)
+  A-->>W: meta, token x N, done | error
+  W->>A: 종료 시 메시지·세션 목록 새로 읽기
+```
+
+- **fetch 스트리밍 SSE 파서**: `EventSource` 대신 `fetch` 본문을 `TextDecoder(stream: true)`로 읽는 직접 작성한 파서(`api/sse.ts`)를 쓴다. 요청 헤더와 `AbortSignal`을 제어하고 모든 이벤트를 zod로 검증하기 위해서다. CRLF/LF/CR와 청크 경계를 처리하고, 알 수 없는 이벤트 이름은 건너뛰며, 알려진 이벤트의 잘못된 JSON·스키마 불일치는 `kind: 'schema'` 오류다.
+- **새로고침 뒤 붙기(attach)**: 목록의 최신 리프가 `streaming`이고 이 탭에 활성 스트림이 없으면 `generationIdForMessage(leaf.id)`로 스트림에 붙는다. 서버는 항상 offset 0부터 재생하므로 클라이언트는 `meta`마다 텍스트를 `''`로 되돌려 중복을 막는다. 목록을 새로 읽을 때마다 다시 판단한다.
+- **멱등 키 규칙**: 보내는 문구마다 키를 하나 만든다 (32자 16진수, `crypto.getRandomValues`). **같은 문구를 네트워크 오류나 5xx(503 포함) 뒤에 다시 보내면 같은 키를 재사용**해 서버의 `200` 재응답(같은 `generationId`, 한 쌍의 행)으로 수렴시킨다. 2xx 성공, 그 밖의 4xx, 문구 변경이면 새 키를 쓴다. 동시에 POST는 하나뿐이다 (ref 가드).
+- **포기 정책 (give-up)**: 스트림 유실(404/429/503, 네트워크 끊김, 스키마 오류, 종료 이벤트 없이 끝남)은 조수 메시지 id마다 실패로 센다. 2회 실패하면 붙기를 멈추고 "응답 상태를 확인하지 못했습니다. 페이지를 새로 고쳐 주세요."를 보이며 전송을 다시 허용한다. 서버가 아직 생성 중이면 전송은 409가 되고, 409는 카운터를 리셋해 다시 붙는다.
+- **서버 상태와 병합**: 서버 목록이 진실이고 `streaming` 행만 실시간 텍스트·종료 상태로 덮어쓴다. 종료 이벤트 뒤 목록을 다시 읽어 서버의 최종 본문으로 수렴한다. 언마운트나 StrictMode 재마운트는 스트림을 조용히 중단하지만 **서버 생성은 취소하지 않는다** (I6 임시 규칙, 취소는 I7).
+- **메시지 목록**: `useInfiniteQuery`(첫 페이지는 쿼리 없는 `GET`, 이후 `?before=<nextBefore>`). 새로 읽기 진행 중에는 "이전 메시지 더 보기"를 막아 진행 중인 더 보기가 조용히 취소되는 경쟁을 피한다.
 - 로컬 성능 목표: 캐시 적중 TTFT < 1초, 20~30 tok/s, 기억 검색 < 100ms (리랭커 off).
 - Kafka를 거치지 않는 것: 토큰 스트리밍, 기억 검색, 설정 변경 알림, foreground lease.
 

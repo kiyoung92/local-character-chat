@@ -377,6 +377,8 @@ curl -i -X DELETE http://127.0.0.1:3000/api/personas/<persona-id> \
 ### GET /api/sessions/:id/messages
 
 > **breaking change (M1 I6a, 2026-11-30)**: 쿼리 없이 호출하면 이제 활성 경로 **전체**가 아니라 **최신 50개**와 `nextBefore`를 돌려준다. `?before=`/`?limit=`은 400이 아니라 허용된다. 응답 항목에 `finishReason`, `errorCode`가 추가되고 응답에 `nextBefore`가 추가되었다. 소비자는 `apps/web`뿐이며 웹은 I6b에서 이 계약에 맞춘다 (I6a 시점의 웹은 첫 페이지만 보며, 첫 인사 하나뿐인 기존 대화에는 차이가 없다).
+>
+> **I6b (2026-11-30)**: 응답 스키마가 조여졌다. `finishReason`, `errorCode`(항목)와 `nextBefore`(응답)는 **항상 존재하는 필수 필드**이며 값이 없으면 `null`이다 (공유 스키마의 `.default(null)` 제거). 서버는 이미 항상 보냈으므로 와이어 형식은 같고, 필드가 빠진 응답은 웹 클라이언트에서 스키마 오류로 거부된다. 웹은 `?before=`만 쓰고 `limit`은 보내지 않는다 (기본 50).
 
 - 인증: 없음
 - 요청: `:id` UUID. 쿼리 (`SessionMessagesQuerySchema`, strict, 알 수 없는 키는 400):
@@ -507,3 +509,4 @@ data: {"finishReason":"stop","promptTokens":412,"completionTokens":2}
 | 2026-11-29 | M1 I4: `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, `GET /api/sessions/:id/messages`, `GET /api/models` 구현. 생성은 캐릭터→페르소나 `FOR SHARE` 잠금과 오류 우선순위(400 모델 → 404 캐릭터 → 409 → 400 첫 인사 → 404 페르소나), 첫 인사는 원문 그대로 첫 메시지로 저장. `PATCH`는 제목·모델만(`rerankMode`는 M6까지 400). 메시지 `?before=`/`?limit=`은 I6까지 400. 목록은 `last_active_at DESC NULLS LAST, id ASC`, 미리보기 원문 200자. `/api/models`는 `HEALTH_TIMEOUT_MS`로 제한되고 Ollama 장애 시 `installed: null`. 에러 메시지 `Session not found` 추가, 마이그레이션 없음 |
 | 2026-11-30 | M1 I5: **새 엔드포인트 없음**, 계약 변경 없음. 컨텍스트 빌더는 api 내부 함수이며 I6이 호출한다. 토큰 추정 응답의 설명에서 "I5 전까지"를 지우고 작성자 필드만 센다고 확정 (Q6 = B). 활성 경로 조회의 내부 쿼리만 바뀌었다 (결과 동일) |
 | 2026-11-30 | **M1 I6a (채팅 스트리밍 백엔드·계약)**: `POST /api/sessions/:id/messages`(202/200, `Idempotency-Key` 필수, 한 트랜잭션 쓰기, 오류 우선순위), `GET /api/generations/:id/stream`(SSE `meta`/`token`/`done`/`error`, `cancelled`·`blocked`는 정의만, `id:` = offset, 하트비트, `Last-Event-ID` 무시) 구현. **breaking change**: `GET /api/sessions/:id/messages`가 최신 50개 + `nextBefore`를 반환하고 `?before=`/`?limit=`이 허용됨 (이전: 전체 경로, 쿼리는 400). 메시지 항목에 `finishReason`/`errorCode` 추가. 에러 코드 `GENERATION_IN_PROGRESS`(409), `CONTEXT_OVERFLOW`(422), `IDEMPOTENCY_KEY_REUSED`(422), `MODEL_NOT_AVAILABLE`(422), `GENERATION_NOT_FOUND`(404), `TOO_MANY_REQUESTS`(429), `SERVICE_UNAVAILABLE`(503) 추가. 마이그레이션 `0004_chat_streaming` ([기능 기록](features/2026-11-30-m1-chat-streaming-api.md)) |
+| 2026-11-30 | **M1 I6b (채팅 스트리밍 웹 UI)**: 새 엔드포인트 없음. `GET /api/sessions/:id/messages` 응답의 `finishReason`/`errorCode`(항목)·`nextBefore`(응답)를 **필수(nullable, 기본값 없음)**로 조임 (I6a 코드 리뷰 CR-2). 서버 출력은 변하지 않았다. 웹이 `POST`·`GET /stream`·`?before=`의 첫 소비자가 되었다 ([기능 기록](features/2026-11-30-m1-chat-streaming-web.md)) |

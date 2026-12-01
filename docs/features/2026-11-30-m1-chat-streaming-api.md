@@ -4,9 +4,9 @@
 
 ## 개요
 
-상태: 검증 완료 (PR 게시 대기)
+상태: 완료 (병합됨, 이슈 #13 / PR #14)
 
-M1 대화 마일스톤의 7개 PR 중 여섯 번째(I6)를 **두 PR로 나눈 앞부분(I6a)**이다 (소유자 결정 D-SPLIT). 브랜치 `feature/m1-chat-streaming-api`, 이슈·PR 번호는 아직 없다 (게시는 소유자가 요청할 때). I6a는 채팅 스트리밍의 **백엔드와 공유 계약**을 구현한다: 메시지 전송 `POST`(생성 시작, 멱등성), SSE 구독 `GET`, Ollama `/api/chat` 어댑터, 인메모리 버퍼·러너, 마이그레이션 `0004`, 메시지 목록 페이지네이션. 웹 UI(입력창, 스트리밍 표시, 오류·제외 안내, 이전 메시지 더 보기)는 **I6b**이며 I6a 병합 뒤 별도 브랜치에서 진행한다.
+M1 대화 마일스톤의 7개 PR 중 여섯 번째(I6)를 **두 PR로 나눈 앞부분(I6a)**이다 (소유자 결정 D-SPLIT). 브랜치 `feature/m1-chat-streaming-api`, 이슈 #13 / PR #14로 병합되었다. I6a는 채팅 스트리밍의 **백엔드와 공유 계약**을 구현한다: 메시지 전송 `POST`(생성 시작, 멱등성), SSE 구독 `GET`, Ollama `/api/chat` 어댑터, 인메모리 버퍼·러너, 마이그레이션 `0004`, 메시지 목록 페이지네이션. 웹 UI(입력창, 스트리밍 표시, 오류·제외 안내, 이전 메시지 더 보기)는 **I6b**이며 [별도 기록](2026-11-30-m1-chat-streaming-web.md)에 있다 (검증 완료·PR 게시 대기).
 
 관련 결정: [ADR-035](../DECISIONS.md)(생성 수명주기), [ADR-036](../DECISIONS.md)(멱등 키와 오류 우선순위), [ADR-037](../DECISIONS.md)(특수 토큰), [ADR-033](../DECISIONS.md)(미설치 모델 동작 해소), [ADR-023](../DECISIONS.md)(연결 끊김, I7), [ADR-034](../DECISIONS.md). 계약은 [API 명세](../API.md#post-apisessionsidmessages), 흐름은 [아키텍처](../ARCHITECTURE.md#채팅-1턴-흐름-m1-i6a-구현됨-웹-ui는-i6b), 스키마는 [데이터 모델](../DATA_MODEL.md#채팅-스트리밍-스키마-m1-i6a), 어댑터는 [LLM·모델](../design/LLM_AND_MODELS.md#ollama-apichat-어댑터-m1-i6a-as-built), 테스트는 [테스트 전략](../TESTING.md#m1-i6a에서-추가된-테스트-2026-11-30).
 
@@ -81,8 +81,8 @@ AC1 전송 한 트랜잭션·롤백, AC2 키 검증, AC3 멱등 재응답·20개
 - I6은 연결이 끊겨도 생성을 중단하지 않는다 (임시, I7에서 ADR-023 구현). `Last-Event-ID` 무시.
 - 400끼리(헤더·본문·`:id`·쿼리)의 보고 순서는 계약이 아니다 (Nest가 파라미터 파이프를 병렬 실행, 실제로는 `:id`가 먼저).
 - 리터럴 특수 토큰은 재작성하지 않는다 (ADR-037, M5 hard gate). `idempotency_keys`는 TTL이 없다.
-- `prompt_eval_count`가 캐시된 토큰을 포함하는지 미검증. `thinking` 필드는 버린다.
-- 공유 응답 스키마의 `.nullable().default(null)`은 I6b에서 `.nullable()`로 조여야 한다.
+- ~~`prompt_eval_count`가 캐시된 토큰을 포함하는지 미검증.~~ **해소됨 (I6b QA, 2026-11-30)**: 포함한다. 실제 Ollama에서 `prompt_eval_count` ÷ 추정치 비율은 0.88~0.99였다 (추정치가 실제보다 1~12% 많음) ([I6b 기록](2026-11-30-m1-chat-streaming-web.md#qa-수치-실제-ollama-개발-서버-프록시-경유)). `thinking` 필드는 버린다.
+- ~~공유 응답 스키마의 `.nullable().default(null)`은 I6b에서 `.nullable()`로 조여야 한다.~~ **해소됨 (I6b, 2026-11-30)**: 세 필드 모두 `.nullable()`.
 
 ## 검증 이력
 
@@ -134,14 +134,14 @@ AC1 전송 한 트랜잭션·롤백, AC2 키 검증, AC3 멱등 재응답·20개
 
 ## 커밋
 
-브랜치 `feature/m1-chat-streaming-api`. 이 문서 갱신 시점에는 아직 커밋·푸시·PR 게시 전이다 (소유자 요청 시 게시). 해시는 문서에 적지 않는다.
+브랜치 `feature/m1-chat-streaming-api`. 이슈 #13 / PR #14로 병합되었다. 해시는 문서에 적지 않는다.
 
 ## 후속 작업
 
 전체 목록과 태그는 [프로젝트 현황의 I6a 후속 작업](../PROJECT_STATUS.md#i6a-후속-작업)에 있다. 요약:
 
-- **I6b (필수)**: 공유 스키마 `.nullable().default(null)` → `.nullable()` + 웹 픽스처·고정 테스트 갱신 (CR-2). 웹 UI 전부 (AC22~AC36, QA 필요).
+- ~~**I6b (필수)**: 공유 스키마 조이기, 웹 UI 전부~~ **I6b 기록으로 이동·해소**: [M1 채팅 스트리밍 웹 UI](2026-11-30-m1-chat-streaming-web.md).
 - I7: 연결 끊김 유예·`cancelled`·`Last-Event-ID` 재개·필수 통합 테스트, 필요 시 `messages_finish_reason_status_check` 완화.
 - M5 hard gate: 리터럴 특수 토큰 무력화 ([ADR-037](../DECISIONS.md)).
-- 후속: `idempotency_keys` TTL(+ `created_at` 인덱스), `before` 확인 쿼리 O(distance)의 100,000개 초과 재검토, 읽지 않는 SSE 클라이언트 종료 의존성(소켓 닫힘), 전역 스트림 상한 없음, 다중 인스턴스 버퍼(Redis Streams), thinking 모델, `prompt_eval_count` 캐시 포함 여부(I6b QA), M2 메시지 삭제 시 `idempotency_keys` id.
-- 소유자: I6a 이슈·PR 게시를 요청하면 병합 후 `make migrate`(api 중지 상태)가 필요하다.
+- 후속: `idempotency_keys` TTL(+ `created_at` 인덱스), `before` 확인 쿼리 O(distance)의 100,000개 초과 재검토, 읽지 않는 SSE 클라이언트 종료 의존성(소켓 닫힘), 전역 스트림 상한 없음, 다중 인스턴스 버퍼(Redis Streams), thinking 모델, ~~`prompt_eval_count` 캐시 포함 여부~~(해소: 포함), M2 메시지 삭제 시 `idempotency_keys` id.
+- 소유자: 병합 뒤 로컬에서 api를 멈추고 `make migrate`가 필요하다 (`0004`).

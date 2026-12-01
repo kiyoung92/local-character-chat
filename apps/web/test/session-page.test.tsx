@@ -88,12 +88,24 @@ async function readyModelSelect(): Promise<HTMLSelectElement> {
   return asSelect(select);
 }
 
+// 대화 화면에는 polite 영역이 둘이다: 헤더의 모델 변경 안내와 채팅 영역의 응답 완료 안내(sr-only, I6b).
+// 이 파일의 모델 안내 검사는 헤더 쪽을 가리킨다.
+function modelStatus(): HTMLElement {
+  const regions = screen.getAllByRole('status').filter((element) => !element.classList.contains('sr-only'));
+  expect(regions).toHaveLength(1);
+  const [region] = regions;
+  if (region === undefined) {
+    throw new Error('model status region not found');
+  }
+  return region;
+}
+
 function sessionRequests(api: ReturnType<typeof stubAppApi>, method: string): readonly string[] {
   return api.calls().filter((call) => call.startsWith(`${method} /api/sessions/`));
 }
 
 describe('헤더 (AC25)', () => {
-  it('제목(h2), 캐릭터 이름 링크, 페르소나 이름, 모델 선택, 삭제 버튼, "메시지 전송은 아직 지원되지 않습니다" 안내를 보여주고 입력창은 없다', async () => {
+  it('제목(h2), 캐릭터 이름 링크, 페르소나 이름, 모델 선택, 삭제 버튼을 보여주고 메시지 입력창이 전송 불가 안내를 대체한다 (AC22)', async () => {
     const personaId = PersonaIdSchema.parse(globalThis.crypto.randomUUID());
     const { session } = await openSession({ session: { persona: { id: personaId, name: '예시 페르소나' } } });
 
@@ -106,10 +118,10 @@ describe('헤더 (AC25)', () => {
     expect(screen.queryByText('페르소나 없음')).toBeNull();
     expect(screen.getByRole('button', { name: '대화 삭제' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '제목 수정' })).toBeTruthy();
-    expect(screen.getByText('메시지 전송은 아직 지원되지 않습니다')).toBeTruthy();
-    // 메시지 입력창(composer)은 없다
-    expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: /전송|보내기/ })).toBeNull();
+    // I6b: "메시지 전송은 아직 지원되지 않습니다" 안내는 없고 입력창(composer)과 보내기 버튼이 있다
+    expect(screen.queryByText('메시지 전송은 아직 지원되지 않습니다')).toBeNull();
+    expect(await screen.findByRole('textbox', { name: '메시지' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '보내기' })).toBeTruthy();
   });
 
   it('페르소나가 없으면 "페르소나 없음"을 보여준다 (삭제된 페르소나도 같다)', async () => {
@@ -216,7 +228,7 @@ describe('제목 수정 (AC25)', () => {
 
     await user.click(screen.getByRole('button', { name: '취소' }));
 
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '대화 제목' })).toBeNull();
     expect(api.mutations()).toEqual([]);
     await user.click(screen.getByRole('button', { name: '제목 수정' }));
     expect(asInput(screen.getByRole('textbox', { name: '대화 제목' })).value).toBe('나의 대화');
@@ -227,14 +239,14 @@ describe('제목 수정 (AC25)', () => {
     await user.click(screen.getByRole('button', { name: '제목 수정' }));
     await user.keyboard('{Enter}');
 
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '대화 제목' })).toBeNull();
     expect(api.mutations()).toEqual([]);
 
     await user.click(screen.getByRole('button', { name: '제목 수정' }));
     const input = asInput(screen.getByRole('textbox', { name: '대화 제목' }));
     await user.type(input, '   {Enter}');
 
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '대화 제목' })).toBeNull();
     expect(api.mutations()).toEqual([]);
   });
 
@@ -247,7 +259,7 @@ describe('제목 수정 (AC25)', () => {
     expect(input.value).toBe('');
     expect(input.placeholder).toBe(DEFAULT_TITLE);
     await user.keyboard('{Enter}');
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '대화 제목' })).toBeNull();
     expect(api.mutations()).toEqual([]);
   });
 
@@ -432,7 +444,7 @@ describe('모델 선택 (AC25)', () => {
   it('바꾸면 PATCH 한 번으로 저장하고 polite 영역에 "다음 응답부터 <모델>을 사용합니다"를 알린다', async () => {
     const { user, api, session } = await openSession({ api: { models: allInstalledModels() } });
     const select = await readyModelSelect();
-    const status = screen.getByRole('status');
+    const status = modelStatus();
     expect(status.getAttribute('aria-live')).toBe('polite');
     expect(status.textContent).toBe('');
 
@@ -458,7 +470,7 @@ describe('모델 선택 (AC25)', () => {
 
     expect(select.value).toBe('exaone-3.5-7.8b');
     expect(select.getAttribute('aria-busy')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(modelStatus().textContent).toBe('');
     await user.selectOptions(select, 'qwen3-8b');
     expect(api.mutations()).toHaveLength(1);
 
@@ -467,7 +479,7 @@ describe('모델 선택 (AC25)', () => {
       await pending.promise;
     });
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe('다음 응답부터 exaone-3.5-7.8b을 사용합니다');
+      expect(modelStatus().textContent).toBe('다음 응답부터 exaone-3.5-7.8b을 사용합니다');
     });
     expect(select.value).toBe('exaone-3.5-7.8b');
     expect(select.getAttribute('aria-busy')).toBe('false');
@@ -486,7 +498,7 @@ describe('모델 선택 (AC25)', () => {
 
     expect((await screen.findByRole('alert')).textContent).toBe(MODEL_CHANGE_FAILED);
     expect(select.value).toBe('qwen3-8b');
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(modelStatus().textContent).toBe('');
   });
 
   it('400 modelProfileId이면 이전 모델로 되돌리고 모델 목록을 다시 불러온다', async () => {
@@ -540,7 +552,7 @@ describe('모델 선택 (AC25)', () => {
     await user.selectOptions(select, 'qwen3-8b');
 
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe('다음 응답부터 qwen3-8b을 사용합니다');
+      expect(modelStatus().textContent).toBe('다음 응답부터 qwen3-8b을 사용합니다');
     });
     expect(api.mutations()[0]?.body).toEqual({ modelProfileId: 'qwen3-8b' });
     expect(api.sessions.find((item) => item.id === session.id)?.modelProfileId).toBe('qwen3-8b');
@@ -590,7 +602,7 @@ describe('메시지 (AC26, AC31)', () => {
       messages: [makeSessionMessage({ content: '안녕 {{USER}}, 나는 {{Char}}야. {{user}}!' })],
     });
 
-    const list = await screen.findByRole('list', { name: '메시지' });
+    const list = await screen.findByRole('list', { name: '메시지 목록' });
     const item = within(list).getByRole('listitem');
     expect(within(item).getByText('세션 캐릭터')).toBeTruthy();
     expect(within(item).getByText('안녕 여름, 나는 세션 캐릭터야. 여름!')).toBeTruthy();
@@ -628,7 +640,7 @@ describe('메시지 (AC26, AC31)', () => {
       messages: [parent, makeSessionMessage({ role: 'user', parentId: parent.id, content: '나의 말' })],
     });
 
-    const list = await screen.findByRole('list', { name: '메시지' });
+    const list = await screen.findByRole('list', { name: '메시지 목록' });
     const items = within(list).getAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(within(items[0] ?? document.body).getByText('세션 캐릭터')).toBeTruthy();
@@ -670,7 +682,7 @@ describe('메시지 (AC26, AC31)', () => {
     await openSession({ messages: [] });
 
     expect(await screen.findByText('아직 메시지가 없습니다.')).toBeTruthy();
-    expect(screen.queryByRole('list', { name: '메시지' })).toBeNull();
+    expect(screen.queryByRole('list', { name: '메시지 목록' })).toBeNull();
   });
 
   it('메시지를 불러오는 동안 "불러오는 중…"을 보이고 끝나면 목록으로 바뀐다', async () => {
@@ -680,7 +692,7 @@ describe('메시지 (AC26, AC31)', () => {
     });
 
     expect(screen.getByText('불러오는 중…')).toBeTruthy();
-    pending.resolve(jsonResponse({ items: [makeSessionMessage({ content: '늦게 도착' })] }));
+    pending.resolve(jsonResponse({ items: [makeSessionMessage({ content: '늦게 도착' })], nextBefore: null }));
     expect(await screen.findByText('늦게 도착')).toBeTruthy();
     expect(screen.queryByText('불러오는 중…')).toBeNull();
   });
@@ -1029,7 +1041,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     await user.selectOptions(select, NEW_MODEL);
 
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(NEW_MODEL_STATUS);
+      expect(modelStatus().textContent).toBe(NEW_MODEL_STATUS);
     });
     expect(select.value).toBe(NEW_MODEL);
     expect(screen.getByRole('heading', { level: 2, name: NEW_TITLE })).toBeTruthy();
@@ -1051,7 +1063,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     expect(view.api.mutations()[0]?.body).toEqual({ title: NEW_TITLE });
     expect(view.select.value).toBe(NEW_MODEL);
     expect(view.select.getAttribute('aria-busy')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(modelStatus().textContent).toBe('');
     expect(screen.queryByText(NEW_MODEL_STATUS)).toBeNull();
 
     // 첫 PATCH(제목)와 그 뒤 목록 다시 불러오기가 끝나면 모델 PATCH가 정확히 한 번 나간다
@@ -1062,12 +1074,12 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     expect(view.api.mutations()[1]?.body).toEqual({ modelProfileId: NEW_MODEL });
     expect(await screen.findByRole('heading', { level: 2, name: NEW_TITLE })).toBeTruthy();
     expect(view.select.getAttribute('aria-busy')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(modelStatus().textContent).toBe('');
 
     await view.server.release(1);
 
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(NEW_MODEL_STATUS);
+      expect(modelStatus().textContent).toBe(NEW_MODEL_STATUS);
     });
     await waitFor(() => {
       expect(view.select.getAttribute('aria-busy')).toBe('false');
@@ -1096,7 +1108,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     expect(screen.getByRole('heading', { level: 2, name: '나의 대화' })).toBeTruthy();
     expect(view.select.value).toBe(NEW_MODEL);
     expect(view.select.getAttribute('aria-busy')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(modelStatus().textContent).toBe('');
 
     await view.server.release(0);
     await waitFor(() => {
@@ -1104,7 +1116,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     });
     expect(view.api.mutations()[1]?.body).toEqual({ title: NEW_TITLE });
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(NEW_MODEL_STATUS);
+      expect(modelStatus().textContent).toBe(NEW_MODEL_STATUS);
     });
     expect(screen.getByRole('button', { name: '저장 중…' })).toBeTruthy();
 
@@ -1116,7 +1128,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
       expect(view.select.getAttribute('aria-busy')).toBe('false');
     });
     expect(view.select.value).toBe(NEW_MODEL);
-    expect(screen.getByRole('status').textContent).toBe(NEW_MODEL_STATUS);
+    expect(modelStatus().textContent).toBe(NEW_MODEL_STATUS);
     expect(view.patchCount()).toBe(2);
     expect(view.detailGets()).toBe(1);
     expect(view.listGets()).toBe(3);
@@ -1146,7 +1158,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     expect(screen.getByRole('heading', { level: 2, name: NEW_TITLE })).toBeTruthy();
     expect(view.select.value).toBe(NEW_MODEL);
     expect(view.select.getAttribute('aria-busy')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(modelStatus().textContent).toBe('');
 
     view.server.gate.holdLists = false;
     await view.server.releaseList(0);
@@ -1158,7 +1170,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     await view.server.release(1);
 
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(NEW_MODEL_STATUS);
+      expect(modelStatus().textContent).toBe(NEW_MODEL_STATUS);
     });
     await waitFor(() => {
       expect(view.select.getAttribute('aria-busy')).toBe('false');
@@ -1195,7 +1207,7 @@ describe('제목과 모델 저장이 겹칠 때 (useUpdateSession)', () => {
     await view.server.release(1);
 
     await waitFor(() => {
-      expect(screen.getByRole('status').textContent).toBe(NEW_MODEL_STATUS);
+      expect(modelStatus().textContent).toBe(NEW_MODEL_STATUS);
     });
     await waitFor(() => {
       expect(view.select.getAttribute('aria-busy')).toBe('false');

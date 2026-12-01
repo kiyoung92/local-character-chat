@@ -1,5 +1,5 @@
-import { SessionTitleSchema, substituteMacros } from '@lcc/shared';
-import type { MacroValues, Session, SessionId, SessionMessage } from '@lcc/shared';
+import { SessionTitleSchema } from '@lcc/shared';
+import type { Session, SessionId } from '@lcc/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -7,19 +7,15 @@ import type { KeyboardEvent, SyntheticEvent } from 'react';
 
 import { isNotFoundError } from '../../api/characters';
 import { modelsQueryKey, useModelsQuery } from '../../api/models';
-import {
-  removeSessionDetail,
-  useDeleteSession,
-  useSessionMessagesQuery,
-  useSessionQuery,
-  useUpdateSession,
-} from '../../api/sessions';
+import { removeSessionDetail, useDeleteSession, useSessionQuery, useUpdateSession } from '../../api/sessions';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Select } from '../../components/ui/select';
 import { pathErrorsFromApi } from '../../lib/field-errors';
-import { DELETE_FAILED_MESSAGE, LOADING_MESSAGE, RETRY_LABEL } from '../characters/messages';
+import { DELETE_FAILED_MESSAGE, LOADING_MESSAGE } from '../characters/messages';
+import { ChatPanel } from './chat/ChatPanel';
+import { LoadError } from './chat/MessageList';
 import { isModelSelectable, modelOptionLabel, selectableChatModels, sessionDisplayTitle, sessionMacroValues } from './display';
 import {
   CANCEL_LABEL,
@@ -28,17 +24,14 @@ import {
   DELETE_SESSION_LABEL,
   EDIT_TITLE_LABEL,
   IRREVERSIBLE_MESSAGE,
-  MESSAGES_LOAD_FAILED_MESSAGE,
   MODEL_CHANGE_FAILED_MESSAGE,
   MODEL_LABEL,
   MODEL_LIST_LOAD_FAILED_MESSAGE,
-  NO_MESSAGES_MESSAGE,
   NO_PERSONA_LABEL,
   OLLAMA_DOWN_WARNING,
   PERSONA_META_LABEL,
   SAVE_LABEL,
   SAVING_LABEL,
-  SENDING_UNSUPPORTED_NOTE,
   SESSION_ALREADY_DELETED_STATUS,
   SESSION_LOAD_FAILED_MESSAGE,
   TITLE_INPUT_LABEL,
@@ -56,36 +49,6 @@ const ALERT_CLASS = 'm-0 rounded-md border border-status-down-fg bg-status-down-
 
 interface SessionPageProps {
   readonly sessionId: SessionId;
-}
-
-interface LoadErrorProps {
-  readonly message: string;
-  readonly retrying: boolean;
-  readonly onRetry: () => void;
-}
-
-function LoadError({ message, retrying, onRetry }: LoadErrorProps) {
-  return (
-    <div
-      role="alert"
-      className="flex flex-col items-start gap-3 rounded-lg border border-status-down-fg bg-status-down-bg px-4 py-3 text-status-down-fg"
-    >
-      <p className="m-0 font-bold">{message}</p>
-      <Button
-        variant="outline"
-        className={PENDING_CLASS}
-        onClick={() => {
-          if (!retrying) {
-            onRetry();
-          }
-        }}
-        aria-disabled={retrying ? true : undefined}
-        aria-busy={retrying}
-      >
-        {RETRY_LABEL}
-      </Button>
-    </div>
-  );
 }
 
 // 대화 화면: API 404면 컴포넌트 안에서 "대화를 찾을 수 없습니다"를 보여준다
@@ -166,9 +129,8 @@ function SessionView({ session }: SessionViewProps) {
         <DeleteSession session={session} displayTitle={displayTitle} onGone={leave} />
       </div>
 
-      <MessageList session={session} macroValues={macroValues} />
-
-      <p className="m-0 text-sm text-muted-foreground">{SENDING_UNSUPPORTED_NOTE}</p>
+      {/* 대화가 바뀌면 채팅 상태(입력, 스트림, 전송 키)를 처음부터 다시 만든다 */}
+      <ChatPanel key={session.id} session={session} macroValues={macroValues} onGone={leave} />
     </section>
   );
 }
@@ -532,58 +494,5 @@ function DeleteSession({ session, displayTitle, onGone }: DeleteSessionProps) {
         onClose={close}
       />
     </>
-  );
-}
-
-// --- 메시지 ---
-
-interface MessageListProps {
-  readonly session: Session;
-  readonly macroValues: MacroValues;
-}
-
-function speakerName(message: SessionMessage, macroValues: MacroValues): string {
-  return message.role === 'assistant' ? macroValues.char : macroValues.user;
-}
-
-// 활성 경로의 메시지 (I4에서는 첫 인사만). 본문은 표시 시점에 치환한 평문이며 줄바꿈을 유지한다.
-function MessageList({ session, macroValues }: MessageListProps) {
-  const { data, error, isFetching, refetch } = useSessionMessagesQuery(session.id);
-
-  if (data === undefined) {
-    if (error === null) {
-      return <p className="m-0 text-muted-foreground">{LOADING_MESSAGE}</p>;
-    }
-    return (
-      <LoadError
-        message={MESSAGES_LOAD_FAILED_MESSAGE}
-        retrying={isFetching}
-        onRetry={() => {
-          void refetch();
-        }}
-      />
-    );
-  }
-
-  if (data.items.length === 0) {
-    return <p className="m-0 text-muted-foreground">{NO_MESSAGES_MESSAGE}</p>;
-  }
-
-  return (
-    <ol aria-label="메시지" className="m-0 flex list-none flex-col gap-3 p-0">
-      {data.items.map((message) => (
-        <li
-          key={message.id}
-          className={
-            message.role === 'assistant'
-              ? 'flex min-w-0 max-w-full flex-col gap-1 self-start rounded-lg border border-border bg-card p-4 text-card-foreground sm:max-w-[85%]'
-              : 'flex min-w-0 max-w-full flex-col gap-1 self-end rounded-lg border border-border bg-muted p-4 sm:max-w-[85%]'
-          }
-        >
-          <p className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">{speakerName(message, macroValues)}</p>
-          <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{substituteMacros(message.content, macroValues)}</p>
-        </li>
-      ))}
-    </ol>
   );
 }
